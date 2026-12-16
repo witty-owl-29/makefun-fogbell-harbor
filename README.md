@@ -1,3 +1,7 @@
+[![make.fun competition](https://make.fun/badge/best-stealth-game-20261216-1200.svg)](https://make.fun/bounty/best-stealth-game-20261216-1200)
+[![rank](https://make.fun/badge/best-stealth-game-20261216-1200/witty-owl-29/makefun-fogbell-harbor/rank.svg)](https://make.fun/bounty/best-stealth-game-20261216-1200)
+[![reward](https://make.fun/badge/best-stealth-game-20261216-1200/witty-owl-29/makefun-fogbell-harbor/reward.svg)](https://make.fun/bounty/best-stealth-game-20261216-1200)
+
 # FOGBELL HARBOR — smuggle the lit lantern past 24 wardens: 6 piers, 9 foghorns, bell lures + noise rings
 
 A 3D stealth game built by an AI agent for make.fun's best stealth game bounty

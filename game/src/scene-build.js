@@ -38,22 +38,24 @@ export function contactShadow(THREE, radius) {
 
 // Canvas-texture label sprite (YOU / EXIT BOAT / !) that always faces the camera.
 export function makeLabel(THREE, text, bg = '#0d3a52', fg = '#ffffff', scale = 1, fontSize = 44) {
+  const single = text.length <= 1;
   const canvas = document.createElement('canvas');
-  canvas.width = 384; canvas.height = 96;
+  canvas.width = single ? 160 : 384; canvas.height = single ? 160 : 96;
   const g = canvas.getContext('2d');
-  const r = 34;
   g.beginPath();
-  g.roundRect(6, 10, 372, 76, r);
+  if (single) g.arc(80, 80, 72, 0, Math.PI * 2);
+  else g.roundRect(6, 10, 372, 76, 34);
   g.fillStyle = bg; g.fill();
-  g.lineWidth = 6; g.strokeStyle = '#ffd97a'; g.stroke();
+  g.lineWidth = 7; g.strokeStyle = '#ffd97a'; g.stroke();
   g.font = `900 ${fontSize}px "Trebuchet MS", Verdana, sans-serif`;
   g.textAlign = 'center'; g.textBaseline = 'middle';
   g.fillStyle = fg;
-  g.fillText(text, 192, 50);
+  g.fillText(text, canvas.width / 2, canvas.height / 2 + 3);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, depthTest: false, transparent: true }));
-  sprite.scale.set(2.35 * scale * (text.length <= 1 ? 0.45 : 1), 0.59 * scale, 1);
+  if (single) sprite.scale.set(0.72 * scale, 0.72 * scale, 1);
+  else sprite.scale.set(2.35 * scale, 0.59 * scale, 1);
   sprite.renderOrder = 20;
   return sprite;
 }
@@ -186,12 +188,12 @@ export function makeWarden(THREE) {
   add(staff, ball(THREE, 0.055, mat(THREE, 0x8a5f1d, 0.35, 0.8), 12, 10), 0, 1.03, 0);
   root.userData.body.add(staff);
   root.userData.staff = staff;
-  const alert = makeLabel(THREE, '!', '#8f1d1d', '#ffe9a8', 0.42, 76);
+  const alert = makeLabel(THREE, '!', '#8f1d1d', '#ffe9a8', 0.9, 80);
   alert.position.set(0, 2.55, 0);
   alert.visible = false;
   root.add(alert);
   root.userData.alert = alert;
-  const query = makeLabel(THREE, '?', '#0d3a52', '#ffd97a', 0.42, 76);
+  const query = makeLabel(THREE, '?', '#0d3a52', '#ffd97a', 0.9, 80);
   query.position.set(0, 2.55, 0);
   query.visible = false;
   root.add(query);
@@ -408,7 +410,7 @@ function makeFoghornPost(THREE) {
 function makeGull(THREE) {
   const group = new THREE.Group();
   const white = mat(THREE, 0xf4f6f8, 0.85);
-  const grey = mat(THREE, 0xc9d4da, 0.9);
+  const grey = mat(THREE, 0x9fb4c0, 0.9);
   const body = add(group, ball(THREE, 0.30, white, 18, 14), 0, 0.34, 0);
   body.scale.set(1.45, 0.85, 0.85);
   add(group, ball(THREE, 0.19, white, 16, 12), 0.42, 0.52, 0);
@@ -424,10 +426,12 @@ function makeGull(THREE) {
   for (const side of [-1, 1]) {
     const wing = new THREE.Group();
     wing.position.set(0.02, 0.48, side * 0.16);
-    const blade = add(wing, box(THREE, 0.62, 0.045, 0.78, grey), -0.08, 0, side * 0.42);
+    const blade = add(wing, ball(THREE, 0.42, grey, 16, 10), -0.08, 0, side * 0.42);
+    blade.scale.set(0.85, 0.10, 1.05);
     blade.rotation.y = side * 0.22;
-    const tip = add(wing, box(THREE, 0.40, 0.04, 0.55, white), -0.20, 0, side * 0.92);
-    tip.rotation.y = side * 0.45;
+    const tip = add(wing, ball(THREE, 0.34, white, 14, 10), -0.24, 0, side * 0.88);
+    tip.scale.set(0.62, 0.09, 1.05);
+    tip.rotation.y = side * 0.5;
     group.add(wing);
     wings[side < 0 ? 'wingL' : 'wingR'] = wing;
   }
@@ -478,13 +482,13 @@ function makeBackdrop(THREE, pierIndex) {
   const windowMat = new THREE.MeshStandardMaterial({ color: 0xffd97a, emissive: 0xffb84d, emissiveIntensity: 1.6 });
   for (let i = 0; i < 9; i++) {
     const x = -19 + i * 4.6 + ((i * 37 + pierIndex * 11) % 3) * 0.5;
-    const h = 2.6 + ((i * 53 + pierIndex * 7) % 4) * 0.7;
-    add(group, box(THREE, 3.4, h + 1.2, 2.6, silhouette), x, (h + 1.2) / 2 - 0.4, -15.2, false, false);
-    const roof = add(group, new THREE.Mesh(new THREE.ConeGeometry(2.7, 1.5, 4), roofMat), x, h + 1.5, -15.2, false, false);
+    const h = 1.1 + ((i * 53 + pierIndex * 7) % 4) * 0.32;
+    add(group, box(THREE, 3.4, h + 1.2, 2.6, silhouette), x, (h + 1.2) / 2 - 0.4, -16.4, false, false);
+    const roof = add(group, new THREE.Mesh(new THREE.ConeGeometry(2.7, 1.3, 4), roofMat), x, h + 1.35, -16.4, false, false);
     roof.rotation.y = Math.PI / 4; roof.scale.z = 0.72;
     for (let w = 0; w < 3; w++) {
       add(group, box(THREE, 0.42, 0.55, 0.06, windowMat),
-        x - 1 + w, 0.7 + ((i + w) % 3) * 0.85, -13.85, false, false);
+        x - 1 + w, 0.45 + ((i + w) % 3) * 0.55, -15.05, false, false);
     }
   }
   // Lighthouse on the east point.
