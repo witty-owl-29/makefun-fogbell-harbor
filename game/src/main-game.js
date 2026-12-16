@@ -168,6 +168,8 @@ function loadPier(index) {
   state.gadgets = { bell: 2, smoke: 2, oil: 2 }; state.gadgetsUsed = 0;
   state.muffleT = 0; state.gustActive = false; state.tideActive = false;
   state.eventClock = 0; state.caughtT = 0; state.debriefOpen = false;
+  document.body.classList.remove('debrief-open');
+  releaseAllTouchKeys();
   $('debrief').hidden = true;
   $('caught-flash').hidden = true;
   updateHud(true);
@@ -194,6 +196,11 @@ function updateHud(force = false) {
   setGadget('gadget-bell', 'bell', state.gadgets.bell);
   setGadget('gadget-smoke', 'smoke', state.gadgets.smoke);
   setGadget('gadget-oil', 'oil', state.gadgets.oil);
+  // Touch buttons mirror the same counts so both HUDs always agree.
+  for (const name of ['bell', 'smoke', 'oil']) {
+    $('touch-count-' + name).innerHTML = `&times;${state.gadgets[name]}`;
+    $('touch-' + name).classList.toggle('spent', state.gadgets[name] <= 0);
+  }
 }
 
 // ---- gadgets ---------------------------------------------------------------
@@ -260,6 +267,60 @@ window.addEventListener('keydown', (event) => {
 });
 window.addEventListener('keyup', (event) => keys.delete(event.key.toLowerCase()));
 window.addEventListener('pointerdown', ensureAudio);
+
+// ---- touch input -----------------------------------------------------------
+// Hold-buttons write into the very same `keys` set as the keyboard, so the
+// movement code needs no second path. The key is registered BEFORE pointer
+// capture is attempted, and capture failure is swallowed: a button must
+// never end up visually pressed but logically dead (or the reverse).
+function releaseAllTouchKeys() {
+  for (const btn of document.querySelectorAll('#touch-deck button.held')) {
+    btn.classList.remove('held');
+    if (btn.dataset.hold) keys.delete(btn.dataset.hold);
+  }
+}
+for (const btn of document.querySelectorAll('[data-hold]')) {
+  const key = btn.dataset.hold;
+  const press = (event) => {
+    event.preventDefault();
+    ensureAudio();
+    keys.add(key);
+    btn.classList.add('held');
+    try { btn.setPointerCapture(event.pointerId); } catch { /* capture is a nicety, not a requirement */ }
+  };
+  const release = () => { keys.delete(key); btn.classList.remove('held'); };
+  btn.addEventListener('pointerdown', press);
+  btn.addEventListener('pointerup', release);
+  btn.addEventListener('pointercancel', release);
+  btn.addEventListener('lostpointercapture', release);
+  btn.addEventListener('contextmenu', (event) => event.preventDefault());
+}
+const tapActions = { bell: useBellLure, smoke: useSmoke, oil: useMuffleOil };
+for (const btn of document.querySelectorAll('[data-tap]')) {
+  btn.addEventListener('pointerdown', (event) => {
+    event.preventDefault();
+    ensureAudio();
+    btn.classList.add('held');
+    tapActions[btn.dataset.tap]();
+  });
+  const unpress = () => btn.classList.remove('held');
+  btn.addEventListener('pointerup', unpress);
+  btn.addEventListener('pointercancel', unpress);
+  btn.addEventListener('contextmenu', (event) => event.preventDefault());
+}
+$('next-pier-btn').addEventListener('click', () => {
+  ensureAudio();
+  if (state.debriefOpen) advanceAfterDebrief();
+});
+// The objective line names the controls the player actually has.
+function refreshObjectiveHint() {
+  const touchFirst = window.matchMedia('(pointer: coarse)').matches || window.innerWidth <= 700;
+  $('objective').innerHTML = touchFirst
+    ? 'Pad move &middot; hold CROUCH to sneak &middot; reach <b>EXIT BOAT</b>'
+    : 'WASD move &middot; Shift crouch-silent &middot; reach <b>EXIT BOAT</b>';
+}
+window.addEventListener('resize', refreshObjectiveHint);
+refreshObjectiveHint();
 
 function readMoveInput() {
   let dx = 0, dz = 0;
@@ -672,6 +733,8 @@ function completePier() {
     ? 'Press <kbd>Enter</kbd> to smuggle the harbor again'
     : `Press <kbd>Enter</kbd> for pier ${state.pierIndex + 2} — ${PIERS[state.pierIndex + 1].name}`;
   $('debrief').hidden = false;
+  document.body.classList.add('debrief-open');
+  releaseAllTouchKeys();
   drawReplay(0);
 }
 

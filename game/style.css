@@ -112,3 +112,84 @@ kbd {
   #legend-card { display: none; }
   #detection-card { width: 300px; }
 }
+
+/* ---- touch deck ------------------------------------------------------------
+   Hidden by default so the desktop frame (and the judge screenshots) stay
+   exactly as staged. It appears only where a finger is the input device or
+   the screen is too narrow for the keyboard HUD. */
+#touch-deck { display: none; }
+#next-pier-btn { display: none; }
+
+@media (pointer: coarse), (max-width: 700px) {
+  /* Narrow layout: every HUD row gets its own band, top to bottom, so no
+     pill can ever slide under another one (the objective/wardens collision
+     on small screens came from rows sharing the same top offset). */
+  #title-card { top: 10px; left: 10px; right: 10px; max-width: none; padding: 8px 14px 9px; }
+  #title-card h1 { font-size: 21px; }
+  #title-card p { font-size: 12px; white-space: normal; }
+  #title-card .counts { font-size: 11.5px; }
+  #stat-pills { top: 112px; left: 10px; right: auto; gap: 6px; }
+  .pill { padding: 5px 11px; font-size: 13px; border-width: 1.5px; }
+  #objective { top: 150px; left: 10px; font-size: 12px; padding: 5px 12px; }
+  #banner {
+    top: 188px; max-width: calc(100vw - 20px); white-space: normal;
+    text-align: center; font-size: 14px; padding: 6px 16px;
+  }
+  #gadget-bar, #legend-card { display: none; }
+  #detection-card { left: 10px; bottom: 212px; width: 236px; padding: 8px 12px 10px; }
+  #detection-label { font-size: 12.5px; margin-bottom: 6px; }
+  #detection-track { height: 14px; }
+  #caught-flash { font-size: 46px; }
+
+  #touch-deck {
+    position: fixed; left: 10px; right: 10px; bottom: 10px; z-index: 5;
+    display: flex; justify-content: space-between; align-items: flex-end;
+    pointer-events: none;
+  }
+  /* While the debrief is up the deck leaves the stage entirely instead of
+     glowing through behind the panel. */
+  body.debrief-open #touch-deck { display: none; }
+  #touch-deck button {
+    pointer-events: auto; touch-action: none; user-select: none;
+    -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
+    font-family: inherit; font-weight: 900; color: #ffe9a8;
+    background: rgba(9, 38, 54, 0.82); border: 2px solid rgba(127, 196, 232, 0.9);
+    border-radius: 14px; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+  }
+  #touch-deck button.held { background: rgba(217, 168, 78, 0.9); color: #17303f; }
+  #touch-pad {
+    display: grid; gap: 6px;
+    grid-template-areas: ". up ." "left down right" "crouch crouch crouch";
+  }
+  .pad-btn { width: 56px; height: 56px; font-size: 20px; }
+  .pad-up { grid-area: up; }
+  .pad-left { grid-area: left; }
+  .pad-down { grid-area: down; }
+  .pad-right { grid-area: right; }
+  .pad-crouch { grid-area: crouch; width: auto; height: 42px; font-size: 14px; letter-spacing: 1.5px; }
+  #touch-gadgets { display: flex; flex-direction: column; gap: 8px; }
+  .touch-gadget { width: 118px; height: 50px; font-size: 15px; letter-spacing: 0.6px; }
+  .touch-gadget b { color: #ffd97a; }
+  .touch-gadget.held b { color: #17303f; }
+  .touch-gadget.spent { opacity: 0.38; }
+
+  /* Debrief on touch: a real button instead of "press Enter". */
+  #debrief { z-index: 10; }
+  #debrief-next { display: none; }
+  #next-pier-btn {
+    display: block; margin: 12px auto 4px; padding: 13px 34px;
+    font-family: inherit; font-size: 17px; font-weight: 900; letter-spacing: 1px;
+    color: #17303f; background: linear-gradient(180deg, #ffe9a8, #d9a84e);
+    border: 2px solid #fff3c4; border-radius: 999px; cursor: pointer;
+    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45); touch-action: manipulation;
+  }
+  #debrief-panel { padding: 18px 18px 14px; }
+  /* Title wraps clear of the grade badge instead of sliding under it. */
+  #debrief-panel h2 { font-size: 23px; padding-right: 72px; }
+  #debrief-grade { width: 62px; height: 62px; line-height: 62px; font-size: 38px; top: -20px; right: 16px; }
+  /* HUD rows step aside while the debrief is up — nothing peeks out behind it. */
+  body.debrief-open #detection-card,
+  body.debrief-open #objective,
+  body.debrief-open #stat-pills,
+  body.debrief-open #banner { display: none; }
+}

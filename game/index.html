@@ -50,6 +50,25 @@
     <canvas id="replay-map" width="460" height="220"></canvas>
     <p class="replay-caption">Route replay — your lantern path across the pier</p>
     <p id="debrief-next">Press <kbd>Enter</kbd> for the next pier</p>
+    <button id="next-pier-btn" type="button">NEXT PIER &rarr;</button>
+  </div>
+</div>
+
+<!-- Touch deck: rendered only for coarse pointers / narrow screens (see style.css).
+     Hold-buttons feed the same key set the keyboard uses; tap-buttons call the
+     same gadget functions, so touch and keyboard can never drift apart. -->
+<div id="touch-deck" aria-label="Touch controls">
+  <div id="touch-pad" aria-label="Movement pad">
+    <button type="button" class="pad-btn pad-up" data-hold="w" aria-label="Move forward">&#9650;</button>
+    <button type="button" class="pad-btn pad-left" data-hold="a" aria-label="Move left">&#9664;</button>
+    <button type="button" class="pad-btn pad-down" data-hold="s" aria-label="Move backward">&#9660;</button>
+    <button type="button" class="pad-btn pad-right" data-hold="d" aria-label="Move right">&#9654;</button>
+    <button type="button" class="pad-btn pad-crouch" data-hold="shift" aria-label="Hold to crouch silently">CROUCH</button>
+  </div>
+  <div id="touch-gadgets" aria-label="Gadget buttons">
+    <button type="button" class="touch-gadget" id="touch-bell" data-tap="bell">BELL <b id="touch-count-bell">&times;2</b></button>
+    <button type="button" class="touch-gadget" id="touch-smoke" data-tap="smoke">SMOKE <b id="touch-count-smoke">&times;2</b></button>
+    <button type="button" class="touch-gadget" id="touch-oil" data-tap="oil">OIL <b id="touch-count-oil">&times;2</b></button>
   </div>
 </div>
 
