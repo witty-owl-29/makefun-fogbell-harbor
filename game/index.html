@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FOGBELL HARBOR — smuggle the lit lantern past 24 wardens</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="scene"></canvas>
+
+<header id="title-card">
+  <h1><span class="bell-mark" aria-hidden="true"></span>FOGBELL HARBOR</h1>
+  <p>Smuggle the lit lantern to the exit boat — the glow betrays you</p>
+  <p class="counts">6 piers &middot; 24 wardens &middot; 9 foghorns &middot; bell lures + noise rings</p>
+</header>
+
+<nav id="stat-pills" aria-label="Pier status">
+  <span class="pill">PIER <b id="pill-pier">1/6</b></span>
+  <span class="pill">WARDENS <b id="pill-wardens">3</b></span>
+  <span class="pill">FOGHORNS <b id="pill-foghorns">1</b></span>
+</nav>
+
+<div id="banner" role="status"></div>
+<div id="objective">WASD move &middot; Shift crouch-silent &middot; reach <b>EXIT BOAT</b></div>
+
+<section id="detection-card" aria-label="Detection meter">
+  <div id="detection-label">DETECTION — hidden in the fog</div>
+  <div id="detection-track"><div id="detection-fill"></div></div>
+</section>
+
+<section id="gadget-bar" aria-label="Gadgets">
+  <span class="gadget" id="gadget-bell"><kbd>1</kbd> Bell lure <b>&times;2</b></span>
+  <span class="gadget" id="gadget-smoke"><kbd>2</kbd> Salt-fish smoke <b>&times;2</b></span>
+  <span class="gadget" id="gadget-oil"><kbd>3</kbd> Muffle oil <b>&times;2</b></span>
+  <span class="gadget hint"><kbd>R</kbd> restart pier</span>
+</section>
+
+<aside id="legend-card" aria-label="Noise legend">
+  <p><span class="swatch swatch-water"></span>Shallows splash = <b>noise ring</b></p>
+  <p><span class="swatch swatch-straw"></span>Straw mats = <b>silent</b></p>
+  <p><span class="swatch swatch-gull"></span>Gulls = <b>living alarms</b></p>
+</aside>
+
+<div id="debrief" hidden>
+  <div id="debrief-panel">
+    <div id="debrief-grade">S</div>
+    <h2 id="debrief-title">Pier cleared unseen</h2>
+    <p id="debrief-stats"></p>
+    <canvas id="replay-map" width="460" height="220"></canvas>
+    <p class="replay-caption">Route replay — your lantern path across the pier</p>
+    <p id="debrief-next">Press <kbd>Enter</kbd> for the next pier</p>
+  </div>
+</div>
+
+<div id="caught-flash" hidden>SPOTTED!</div>
+
+<script type="module" src="src/main-game.js"></script>
+</body>
+</html>
