@@ -8,10 +8,12 @@ import { PIERS, DECK, TUNING, TOTAL_WARDENS, TOTAL_FOGHORNS } from './levels.js'
 import {
   buildPier, makeSmuggler, makeWarden, makeVisionCone, updateVisionCone,
   setConeTint, makeNoiseRing, makeSmokeCloud, makeBellLure, makeSparkleBurst,
+  makeThreatMarker,
 } from './scene-build.js';
 import {
   angleWrap, angleLerp, rayHitCover, visionStrength, surfaceAt,
   lineOfSightBlocked, moveWithCollision, gradePier, gradeTotal, scorePier,
+  scoreBreakdown,
 } from './stealth-logic.js';
 import { ensureAudio, sfx } from './harbor-audio.js';
 
@@ -96,6 +98,17 @@ const state = {
   celebrateT: 0,
   sparkles: null,
   lastScore: 0,
+  detections: 0,
+  lastDetectionAt: -99,
+  combosUsed: 0,
+  comboUntil: 0,
+  oilComboArmed: false,
+  lastSeen: null,
+  helpCooldown: 0,
+  searchCooldown: 0,
+  mainThreat: null,
+  threatMarker: null,
+  bestScore: 0,
 };
 
 const keys = new Set();
@@ -108,7 +121,17 @@ function showBanner(text, seconds = 2.6) {
   bannerTimer = setTimeout(() => banner.classList.remove('show'), seconds * 1000);
 }
 
-function spawnRing(x, z, maxRadius, color = 0x54e0f0, seconds = 0.85) {
+let comboTimer = null;
+function showCombo(text) {
+  const chip = $('combo-chip');
+  chip.textContent = text;
+  chip.classList.add('show');
+  clearTimeout(comboTimer);
+  comboTimer = setTimeout(() => chip.classList.remove('show'), 4200);
+  state.combosUsed++;
+}
+
+function spawnRing(x, z, maxRadius, color = 0xffd97a, seconds = 0.85) {
   const mesh = makeNoiseRing(THREE, color);
   mesh.position.x = x; mesh.position.z = z;
   scene.add(mesh);
@@ -146,7 +169,7 @@ function loadPier(index) {
   state.wardens = state.level.wardens.map((waypoints, i) => {
     const mesh = makeWarden(THREE);
     scene.add(mesh);
-    const cone = makeVisionCone(THREE, 0xffa812, 1);
+    const cone = makeVisionCone(THREE, 0xffc95e, 0.16);
     scene.add(cone);
     const [x, z] = waypoints[0];
     const [nx, nz] = waypoints[1] || waypoints[0];
@@ -158,7 +181,7 @@ function loadPier(index) {
   });
 
   state.foghorns = state.level.foghorns.map(([x, z, base, sweep, speed], i) => {
-    const cone = makeVisionCone(THREE, 0x54c8f0, 0.85);
+    const cone = makeVisionCone(THREE, 0xffc95e, 0.12);
     scene.add(cone);
     return { x, z, base, sweep, speed, angle: base, phase: i * 2.1, cone, seeing: false,
       head: state.built.animated.foghornHeads[i] };
@@ -175,6 +198,16 @@ function loadPier(index) {
   state.muffleT = 0; state.gustActive = false; state.tideActive = false;
   state.eventClock = 0; state.caughtT = 0; state.debriefOpen = false;
   state.glow = 1; state.celebrating = false; state.celebrateT = 0;
+  state.detections = 0; state.lastDetectionAt = -99;
+  state.combosUsed = 0; state.oilComboArmed = false;
+  state.lastSeen = null; state.helpCooldown = 0; state.searchCooldown = 0;
+  state.mainThreat = null;
+  if (!state.threatMarker) {
+    state.threatMarker = makeThreatMarker(THREE);
+    scene.add(state.threatMarker);
+  }
+  state.threatMarker.visible = false;
+  $('combo-chip').classList.remove('show');
   document.body.classList.remove('debrief-open');
   releaseAllTouchKeys();
   $('debrief').hidden = true;
@@ -189,18 +222,13 @@ function updateHud(force = false) {
   const det = Math.round(state.detection);
   $('detection-fill').style.width = `${det}%`;
   const label = state.seeingNow
-    ? `DETECTION ${det}% — break sight!`
-    : det > 55 ? `DETECTION ${det}% — suspected…`
-    : det > 18 ? `DETECTION ${det}% — fading…`
-    : `DETECTION ${det}% — hidden`;
+    ? `DETECTION ${det}% !`
+    : det > 18 ? `DETECTION ${det}% …`
+    : `DETECTION ${det}%`;
   if (force || $('detection-label').textContent !== label) $('detection-label').textContent = label;
   const glowPct = Math.round(state.glow * 100);
   $('glow-fill').style.width = `${glowPct}%`;
-  const glowLabel = state.muffleT > 0
-    ? `LANTERN GLOW ${glowPct}% — muffled`
-    : state.player && state.player.crouch
-      ? `LANTERN GLOW ${glowPct}% — crouch-dimmed`
-      : `LANTERN GLOW ${glowPct}% — seen farther`;
+  const glowLabel = `LANTERN ${glowPct}%`;
   if (force || $('glow-label').textContent !== glowLabel) $('glow-label').textContent = glowLabel;
   const setGadget = (id, name, count) => {
     const el = $(id);
@@ -238,7 +266,23 @@ function useBellLure() {
     if (Math.hypot(w.x - x, w.z - z) < 8) { w.investigate = { x, z, look: 2.6 }; lured++; }
   }
   showBanner(lured ? `Bell lure — ${lured} warden${lured > 1 ? 's' : ''} drawn away!` : 'Bell lure rings into the fog…');
+  maybeBellSmokeCombo();
   updateHud();
+}
+
+// COMBO: bell ringing while smoke hangs = blind diversion. Wardens chasing
+// the bell search it far longer, and suspicion drains while they stare.
+function maybeBellSmokeCombo() {
+  if (!state.bell || state.smokeClouds.length === 0) return;
+  let held = 0;
+  for (const w of state.wardens) {
+    if (w.investigate && Math.hypot(w.investigate.x - state.bell.x, w.investigate.z - state.bell.z) < 1) {
+      w.investigate.look = Math.max(w.investigate.look, 5.5);
+      held++;
+    }
+  }
+  state.detection = Math.max(0, state.detection - 14);
+  showCombo(`COMBO Bell + Smoke — blind diversion (${held} held, detection −14)`);
 }
 
 function useSmoke() {
@@ -251,15 +295,17 @@ function useSmoke() {
   state.gadgets.smoke--; state.gadgetsUsed++;
   sfx.smokePuff();
   showBanner('Salt-fish smoke — sightlines blocked!');
+  maybeBellSmokeCombo();
   updateHud();
 }
 
 function useMuffleOil() {
   if (state.gadgets.oil <= 0 || state.debriefOpen) return;
   state.muffleT = 8;
+  state.oilComboArmed = true;
   state.gadgets.oil--; state.gadgetsUsed++;
   sfx.muffleOil();
-  showBanner('Muffle oil — silent steps, dimmed lantern (8s)');
+  showBanner('Muffle oil — crouch now for the ghost pass (8s)');
   updateHud();
 }
 
@@ -380,8 +426,8 @@ $('next-pier-btn').addEventListener('click', () => {
 function refreshObjectiveHint() {
   const touchFirst = window.matchMedia('(pointer: coarse)').matches || window.innerWidth <= 700;
   $('objective').innerHTML = touchFirst
-    ? 'Joystick move &middot; hold CROUCH &middot; reach <b>EXIT BOAT</b>'
-    : 'WASD move &middot; Shift crouch + dim lantern &middot; reach <b>EXIT BOAT</b>';
+    ? 'Reach <b>EXIT BOAT</b> &middot; joystick &middot; hold CROUCH'
+    : 'Reach <b>EXIT BOAT</b> &middot; WASD &middot; Shift crouch';
 }
 window.addEventListener('resize', refreshObjectiveHint);
 refreshObjectiveHint();
@@ -440,6 +486,8 @@ function glowTarget() {
   const p = state.player;
   let glow = p.crouch ? 0.55 : 1;
   if (state.muffleT > 0) glow = 0.28;
+  // COMBO Oil + Crouch: the ghost pass — lantern nearly dead, steps silent.
+  if (state.muffleT > 0 && p.crouch) glow = 0.14;
   for (const cloud of state.smokeClouds) {
     if (Math.hypot(p.x - cloud.x, p.z - cloud.z) < cloud.radius) glow *= 0.6;
   }
@@ -483,6 +531,19 @@ function updatePlayer(dt) {
   // then drive light, sprite and deck spill from the same single number.
   state.glow += (glowTarget() - state.glow) * Math.min(1, dt * 5);
   syncGlowVisuals();
+  if (state.oilComboArmed && state.muffleT > 0 && p.crouch && p.moving) {
+    const nearDanger = state.detection > 4
+      || state.wardens.some((w) => Math.hypot(w.x - p.x, w.z - p.z) < 6.5);
+    if (nearDanger) {
+      state.oilComboArmed = false;
+      state.detection = Math.max(0, state.detection - 8);
+      showCombo('COMBO Oil + Crouch — ghost pass (lantern 14%, detection −8)');
+      spawnRing(p.x, p.z, 2.2, 0x2ee66b, 0.7);
+    }
+  }
+  // Player ring + label pulse: the eye must land on YOU first.
+  const pulse = 1 + Math.sin(performance.now() * 0.006) * 0.10;
+  if (p.mesh.userData.playerRing) p.mesh.userData.playerRing.scale.set(pulse, pulse, 1);
   const lanternMesh = p.mesh.userData.lantern;
   lanternMesh.position.y = 0.72 + Math.sin(state.walkCycle * 0.5) * (p.moving ? 0.05 : 0.015);
   lanternMesh.rotation.z = Math.sin(state.walkCycle * 0.5) * (p.moving ? 0.16 : 0.05);
@@ -569,7 +630,15 @@ function updateWardens(dt, time) {
     animateFigure(w.mesh, time * 8 + w.phase * 3, moving, false, dt);
     w.mesh.userData.alert.visible = w.seeing;
     w.mesh.userData.query.visible = !w.seeing && Boolean(w.investigate);
-    if (w.seeing) w.mesh.userData.staff.rotation.z = -0.16 + Math.sin(time * 16) * 0.14;
+    if (w.seeing) {
+      w.mesh.userData.staff.rotation.z = -0.16 + Math.sin(time * 16) * 0.14;
+      const pop = 1 + Math.abs(Math.sin(time * 7)) * 0.35;
+      w.mesh.userData.alert.scale.set(0.65 * pop, 0.65 * pop, 1);
+      w.mesh.userData.alert.position.y = 2.55 + Math.abs(Math.sin(time * 7)) * 0.16;
+    }
+    if (w.mesh.userData.query.visible) {
+      w.mesh.userData.query.position.y = 2.55 + Math.sin(time * 3.2 + w.phase) * 0.08;
+    }
   }
 }
 
@@ -619,12 +688,33 @@ function updateGulls(dt, time) {
   }
 }
 
+// Smarter wardens: one who sees you calls the nearest colleagues to your
+// position; when you break sight they search the last-seen area in a fan.
+function alertWardens(x, z, count, look, exclude = null) {
+  const sorted = state.wardens
+    .filter((w) => w !== exclude && !w.seeing)
+    .sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z));
+  let called = 0;
+  for (const w of sorted.slice(0, count)) {
+    const spread = (called - (count - 1) / 2) * 1.7;
+    w.investigate = {
+      x: Math.max(-DECK.halfX + 0.6, Math.min(DECK.halfX - 0.6, x + spread)),
+      z: Math.max(-DECK.halfZ + 0.6, Math.min(DECK.halfZ - 0.6, z + (called % 2 ? 1.2 : -1.2))),
+      look,
+    };
+    w.lookT = 0;
+    called++;
+  }
+  return called;
+}
+
 function updateDetection(dt) {
   const p = state.player;
   // Fog gusts shrink cones; a bright lantern stretches them back out.
   const rangeScale = (state.gustActive ? 0.64 : 1) * glowRangeScale();
   const smoke = state.smokeClouds;
   let strongest = 0;
+  const watchers = [];
   for (const w of state.wardens) {
     let strength = visionStrength(w, p, TUNING.visionRange * rangeScale,
       TUNING.visionHalfAngle, state.cover, smoke);
@@ -638,24 +728,67 @@ function updateDetection(dt) {
       }
     }
     w.seeing = strength > 0;
+    w.strength = strength;
     strongest = Math.max(strongest, strength);
-    if (w.seeing) setConeTint(THREE, w.cone, 0xff3b30, 1);
-    else if (w.investigate) setConeTint(THREE, w.cone, 0xff7a00, 0.95);
-    else setConeTint(THREE, w.cone, 0xffa812, 0.95);
+    watchers.push({ obj: w, strength, dist: Math.hypot(p.x - w.x, p.z - w.z), foghorn: false });
   }
   for (const f of state.foghorns) {
     const strength = visionStrength(f, p, TUNING.foghornRange * rangeScale,
       TUNING.foghornHalfAngle, state.cover, smoke);
     f.seeing = strength > 0;
+    f.strength = strength * 0.62;
     strongest = Math.max(strongest, strength * 0.62);
-    if (f.seeing) setConeTint(THREE, f.cone, 0xff3b30, 1);
-    else setConeTint(THREE, f.cone, 0x54c8f0, 0.8);
+    watchers.push({ obj: f, strength: strength * 0.62, dist: Math.hypot(p.x - f.x, p.z - f.z), foghorn: true });
+  }
+  // Relevance ranking: only the main threat burns bright. Investigating or
+  // near watchers stay readable; distant calm cones fade to a thin outline,
+  // so overlaps stop hiding which cone actually matters.
+  for (const entry of watchers) {
+    const investigating = !entry.foghorn && Boolean(entry.obj.investigate);
+    entry.relevance = entry.strength * 3
+      + (investigating ? 0.55 : 0)
+      + Math.max(0, 1 - entry.dist / 11) * 0.45;
+  }
+  watchers.sort((a, b) => b.relevance - a.relevance);
+  const main = watchers[0] && watchers[0].relevance > 0.34 ? watchers[0] : null;
+  state.mainThreat = main ? main.obj : null;
+  watchers.forEach((entry, rank) => {
+    const o = entry.obj;
+    const isMain = entry === main;
+    if (o.seeing) {
+      setConeTint(THREE, o.cone, 0xff3b30, isMain ? 1 : 0.42);
+    } else if (!entry.foghorn && o.investigate) {
+      setConeTint(THREE, o.cone, 0xff7a00, isMain ? 0.85 : rank === 1 ? 0.38 : 0.18);
+    } else {
+      setConeTint(THREE, o.cone, 0xffc95e, isMain ? 0.55 : entry.dist < 6.5 ? 0.22 : 0.10);
+    }
+  });
+  if (state.threatMarker) {
+    state.threatMarker.visible = Boolean(main);
+    if (main) state.threatMarker.position.set(main.obj.x, 0, main.obj.z);
   }
   const wasSeeing = state.seeingNow;
   state.seeingNow = strongest > 0;
   state.suspicionCooldown = Math.max(0, state.suspicionCooldown - dt);
+  state.helpCooldown = Math.max(0, state.helpCooldown - dt);
+  state.searchCooldown = Math.max(0, state.searchCooldown - dt);
   if (state.seeingNow && state.caughtT <= 0) {
     state.lastSeenAgo = 0;
+    state.lastSeen = { x: p.x, z: p.z };
+    if (!wasSeeing && state.pierTime - state.lastDetectionAt > 2.5) {
+      state.detections++;
+      state.lastDetectionAt = state.pierTime;
+    }
+    // A warden with a clear view shouts: colleagues converge on you.
+    if (strongest > 0.22 && state.detection > 28 && state.helpCooldown <= 0) {
+      const caller = state.wardens.find((w) => w.seeing);
+      const called = alertWardens(p.x, p.z, 2, 2.2, caller);
+      if (called > 0) {
+        state.helpCooldown = 7;
+        if (caller) spawnRing(caller.x, caller.z, 4.5, 0xff3b30, 0.8);
+        showBanner(`Warden calls for help — ${called} converging!`);
+      }
+    }
     // Climb speed follows the lantern: bright betrays fast, muffled crawls.
     let rate = 58 * strongest * glowRateScale();
     if (p.crouch) rate *= 0.72;
@@ -666,9 +799,22 @@ function updateDetection(dt) {
       state.suspicionCooldown = 2.5;
     }
   } else {
+    if (wasSeeing && state.caughtT <= 0 && state.detection > 18) {
+      // Escape feedback + last-seen search: they fan out where you vanished.
+      spawnRing(p.x, p.z, 2.6, 0x2ee66b, 0.75);
+      if (state.lastSeen && state.searchCooldown <= 0) {
+        const searching = alertWardens(state.lastSeen.x, state.lastSeen.z, 2, 2.6);
+        state.searchCooldown = 6;
+        showBanner(searching
+          ? 'Broke sight! Wardens search your last-seen spot'
+          : 'Broke sight — stay low!');
+      } else {
+        showBanner('Broke sight — stay low!');
+      }
+    }
     state.lastSeenAgo += dt;
     if (state.lastSeenAgo > 0.7) {
-      const decay = p.crouch ? 24 : 16;
+      const decay = (p.crouch ? 24 : 16) + (state.muffleT > 0 && p.crouch ? 10 : 0);
       state.detection = Math.max(0, state.detection - decay * dt);
     }
   }
@@ -766,9 +912,13 @@ function updateEffects(dt, time) {
   }
   if (animated.exitBeam) {
     animated.exitBeam.material.opacity = state.celebrating
-      ? 0.30 + Math.sin(time * 9) * 0.08
-      : 0.17 + Math.sin(time * 2.2) * 0.045;
+      ? 0.42 + Math.sin(time * 9) * 0.10
+      : 0.26 + Math.sin(time * 2.2) * 0.06;
     animated.exitBeam.rotation.y = time * 0.7;
+  }
+  if (state.threatMarker && state.threatMarker.visible) {
+    const tp = 1 + Math.sin(time * 6) * 0.16;
+    state.threatMarker.userData.ring.scale.set(tp, tp, 1);
   }
   animated.lampGlows.forEach((glow, i) => {
     const s = 2.3 + Math.sin(time * 3.1 + i * 1.9) * 0.16;
@@ -784,6 +934,14 @@ function updateEffects(dt, time) {
   if (boat.userData.glow) {
     const flare = state.celebrating ? 3.6 + Math.sin(time * 10) * 0.5 : 2.6 + Math.sin(time * 3) * 0.2;
     boat.userData.glow.scale.set(flare, flare, 1);
+  }
+  if (boat.userData.label) {
+    const lp = 1 + Math.sin(time * 2.6) * 0.055;
+    boat.userData.label.scale.set(3.41 * lp, 0.86 * lp, 1);
+  }
+  if (boat.userData.arrow) {
+    boat.userData.arrow.position.y = 3.05 + Math.abs(Math.sin(time * 2.6)) * 0.45;
+    boat.userData.arrow.rotation.y = time * 1.8;
   }
   const ringPulse = 1 + Math.sin(time * 3.4) * 0.10;
   state.built.exitRing.scale.set(ringPulse, ringPulse, 1);
@@ -906,9 +1064,18 @@ function showDebrief() {
   const stats = {
     seconds: state.pierTime, catches: state.catches,
     peakDetection: state.peakDetection, gadgetsUsed: state.gadgetsUsed,
+    detections: state.detections, combosUsed: state.combosUsed,
   };
   const grade = gradePier(stats);
-  state.lastScore = scorePier(stats);
+  const breakdown = scoreBreakdown(stats);
+  state.lastScore = breakdown.total;
+  state.lastBreakdown = breakdown;
+  try {
+    const key = `fogbell-best-pier-${state.pierIndex + 1}`;
+    const previous = Number(window.localStorage.getItem(key) || 0);
+    state.bestScore = Math.max(previous, state.lastScore);
+    window.localStorage.setItem(key, String(state.bestScore));
+  } catch { state.bestScore = Math.max(state.bestScore, state.lastScore); }
   state.grades[state.pierIndex] = grade;
   state.debriefOpen = true;
   state.replayT = 0;
@@ -919,11 +1086,15 @@ function showDebrief() {
     : `${state.level.name} cleared${state.catches === 0 && state.peakDetection < 30 ? ' unseen' : ''}`;
   const mins = Math.floor(state.pierTime / 60);
   const secs = Math.floor(state.pierTime % 60);
+  const why = breakdown.lines
+    .filter((l) => l.points !== 0)
+    .map((l) => `${l.points > 0 ? '+' : '−'}${Math.abs(l.points)} ${l.label.toLowerCase()}`)
+    .join(' &middot; ');
   $('debrief-stats').innerHTML =
-    `<b>Score ${state.lastScore}/1000</b> &middot; Pier ${state.pierIndex + 1}/6 &middot; ` +
-    `time ${mins}:${String(secs).padStart(2, '0')} &middot; ` +
-    `peak detection ${Math.round(state.peakDetection)}% &middot; spotted ${state.catches}&times; &middot; ` +
-    `gadgets ${state.gadgetsUsed}` +
+    `<b>Score ${state.lastScore}/1000</b> (best ${state.bestScore}) &middot; Pier ${state.pierIndex + 1}/6<br>` +
+    `Time ${mins}:${String(secs).padStart(2, '0')} &middot; detections ${state.detections} &middot; ` +
+    `caught ${state.catches}&times; &middot; gadgets ${state.gadgetsUsed} &middot; combos ${state.combosUsed}<br>` +
+    `<span class="score-why">Why grade ${grade}: ${why}</span>` +
     (last ? `<br>Grades: ${state.grades.join(' · ')} — the lantern sails at dawn.` : '');
   $('debrief-next').innerHTML = last
     ? 'Press <kbd>Enter</kbd> to smuggle the harbor again'
@@ -997,7 +1168,7 @@ function frame(now) {
     updateEvents(dt);
     checkExit();
   } else if (state.debriefOpen) {
-    state.replayT = Math.min(1, state.replayT + dt / 3.2);
+    state.replayT = state.staged ? 1 : Math.min(1, state.replayT + dt / 3.2);
     drawReplay(state.replayT);
     updateFoghorns(dt, elapsed);
   }
@@ -1048,10 +1219,18 @@ function stage(name) {
     state.wardens[2].seeing = true;
     state.wardens[2].mesh.userData.alert.visible = true;
     setConeTint(THREE, state.wardens[2].cone, 0xff3b30, 1);
-    setConeTint(THREE, state.wardens[0].cone, 0xff7a00, 0.95);
+    setConeTint(THREE, state.wardens[0].cone, 0xff7a00, 0.38);
+    setConeTint(THREE, state.wardens[1].cone, 0xffc95e, 0.16);
+    setConeTint(THREE, state.wardens[3].cone, 0xffc95e, 0.10);
+    for (const f of state.foghorns) setConeTint(THREE, f.cone, 0xffc95e, 0.12);
     state.wardens[0].mesh.userData.query.visible = true;
-    spawnRing(-2.7, 1.25, 4.4);
-    state.rings[state.rings.length - 1].t = 0.34;
+    state.mainThreat = state.wardens[2];
+    if (state.threatMarker) {
+      state.threatMarker.visible = true;
+      state.threatMarker.position.set(state.wardens[2].x, 0, state.wardens[2].z);
+    }
+    spawnRing(-2.7, 1.25, 3.2);
+    state.rings[state.rings.length - 1].t = 0.62;
     showBanner('FOG GUST — cones shrink, move now!', 30);
   } else if (name === 'pier5') {
     loadPier(4); state.staged = true;
@@ -1066,8 +1245,6 @@ function stage(name) {
     state.detection = 24; state.seeingNow = false;
     state.glow = 0.55;
     showBanner('Crouch-dimmed lantern — cones reach less far', 30);
-    spawnRing(2.4, -3.0, 3.6);
-    state.rings[state.rings.length - 1].t = 0.3;
   } else if (name === 'gadget') {
     loadPier(5); state.staged = true;
     placePlayer(-0.4, 2.6, 0.45);
@@ -1088,7 +1265,22 @@ function stage(name) {
     state.wardens[2].seeing = true;
     state.wardens[2].mesh.userData.alert.visible = true;
     setConeTint(THREE, state.wardens[2].cone, 0xff3b30, 1);
+    for (const [i, w] of state.wardens.entries()) {
+      if (i !== 2) setConeTint(THREE, w.cone, w.investigate ? 0xff7a00 : 0xffc95e, w.investigate ? 0.30 : 0.12);
+    }
+    for (const f of state.foghorns) setConeTint(THREE, f.cone, 0xffc95e, 0.12);
+    if (state.threatMarker) {
+      state.threatMarker.visible = true;
+      state.threatMarker.position.set(state.wardens[2].x, 0, state.wardens[2].z);
+    }
     showBanner('Bell lure — 3 wardens drawn away!', 30);
+    for (const ring of state.rings) scene.remove(ring.mesh);
+    state.rings = [];
+    // Keep the combo callout on stage for the screenshot (already counted).
+    const chip = $('combo-chip');
+    chip.textContent = 'COMBO Bell + Smoke — blind diversion';
+    chip.classList.add('show');
+    clearTimeout(comboTimer);
     updateHud(true);
   } else if (name === 'debrief') {
     loadPier(2); state.staged = true;
@@ -1100,8 +1292,9 @@ function stage(name) {
     state.route = [[-9.7, 3.4], [-7.6, 0.6], [-5.2, -1.2], [-2.8, 1.0], [-0.4, 0.2],
       [1.6, 2.6], [3.8, 1.2], [5.6, -0.8], [7.6, -1.8], [10.15, -2.2]];
     state.pierTime = 52; state.peakDetection = 41; state.catches = 0; state.gadgetsUsed = 2;
-    state.staged = false;
+    state.detections = 1; state.combosUsed = 1;
     showDebrief();
+    state.staged = true;
     state.replayT = 1;
     drawReplay(1);
   }
@@ -1137,6 +1330,11 @@ window.__fogbell = {
     glowRateScale: glowRateScale(),
     celebrating: state.celebrating,
     score: state.lastScore,
+    bestScore: state.bestScore,
+    detections: state.detections,
+    combosUsed: state.combosUsed,
+    mainThreat: state.mainThreat ? { x: state.mainThreat.x, z: state.mainThreat.z } : null,
+    lastSeen: state.lastSeen,
     catches: state.catches,
     gadgets: { ...state.gadgets },
     smokeClouds: state.smokeClouds.length,

@@ -13,46 +13,57 @@ body { font-family: "Trebuchet MS", "Segoe UI", Verdana, sans-serif; color: #f4e
   background: rgba(9, 38, 54, 0.88); border: 1.5px solid #d9a84e; border-radius: 999px;
   padding: 6px 16px 7px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
 }
-#title-card h1 { font-size: 20px; letter-spacing: 1.2px; color: #ffe9a8; line-height: 1; white-space: nowrap; }
+#title-card h1 { font-size: 22px; letter-spacing: 1.2px; color: #ffe9a8; line-height: 1; white-space: nowrap; }
 .bell-mark {
   display: inline-block; width: 14px; height: 15px; margin-right: 7px; vertical-align: -1px;
   background: radial-gradient(circle at 50% 30%, #ffe9a8 0 34%, #d9a84e 36% 62%, #9a6b24 64% 100%);
   clip-path: polygon(50% 0, 78% 22%, 84% 68%, 100% 88%, 0 88%, 16% 68%, 22% 22%);
 }
-#title-card .counts { color: #ffd97a; font-weight: 700; font-size: 12px; letter-spacing: 0.3px; white-space: nowrap; }
+#title-card .counts { color: #ffd97a; font-weight: 700; font-size: 14px; letter-spacing: 0.3px; white-space: nowrap; }
 
 #stat-pills { position: fixed; top: 10px; right: 10px; z-index: 4; display: flex; gap: 7px; }
 .pill {
   background: rgba(9, 38, 54, 0.88); border: 1.5px solid #7fc4e8; border-radius: 999px;
-  padding: 6px 13px; font-size: 13px; font-weight: 800; letter-spacing: 0.5px; white-space: nowrap;
+  padding: 8px 16px; font-size: 15px; font-weight: 800; letter-spacing: 0.5px; white-space: nowrap;
 }
 .pill b { color: #ffd97a; }
 
 #objective {
   position: fixed; top: 52px; left: 10px; z-index: 4;
   background: rgba(9, 38, 54, 0.78); border: 1px solid rgba(127, 196, 232, 0.75); border-radius: 999px;
-  padding: 4px 12px; font-size: 12px; color: #cfe8f5; white-space: nowrap;
+  padding: 6px 14px; font-size: 15px; font-weight: 700; color: #cfe8f5; white-space: nowrap;
 }
 #objective b { color: #8ef0b3; }
+
+/* Combo callout: appears only when a real gadget combination fires. */
+#combo-chip {
+  position: fixed; bottom: 64px; left: 50%; z-index: 5; transform: translateX(-50%) scale(0.92);
+  background: linear-gradient(180deg, #ffe9a8, #d9a84e); color: #17303f;
+  border: 2px solid #fff3c4; border-radius: 999px; padding: 8px 20px;
+  font-size: 17px; font-weight: 900; letter-spacing: 0.4px; white-space: nowrap;
+  opacity: 0; transition: opacity 0.18s ease, transform 0.18s ease; pointer-events: none;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
+}
+#combo-chip.show { opacity: 1; transform: translateX(-50%) scale(1); }
 
 #banner {
   position: fixed; top: 52px; left: 50%; z-index: 4; max-width: 560px; transform: translateX(-50%);
   background: rgba(9, 38, 54, 0.9); border: 1.5px solid #ffd97a; border-radius: 999px;
-  padding: 5px 18px; font-size: 14px; font-weight: 800; letter-spacing: 0.4px; color: #ffe9a8;
+  padding: 7px 20px; font-size: 16px; font-weight: 800; letter-spacing: 0.4px; color: #ffe9a8;
   opacity: 0; transition: opacity 0.25s ease; pointer-events: none; white-space: nowrap;
 }
 #banner.show { opacity: 1; }
 
-/* ---- bottom strip: meters left, gadgets centre, legend right ------------ */
+/* ---- bottom strip: meters left, gadgets centre, nothing else ------------ */
 #detection-card {
-  position: fixed; left: 10px; bottom: 10px; z-index: 4; width: 318px;
+  position: fixed; left: 10px; bottom: 10px; z-index: 4; width: 308px;
   background: rgba(9, 38, 54, 0.88); border: 1.5px solid #7fc4e8; border-radius: 14px;
   padding: 7px 13px 8px;
 }
 .meter-row { display: flex; align-items: center; gap: 10px; }
 .meter-row + .meter-row { margin-top: 5px; }
 #detection-label, #glow-label {
-  flex: 0 0 168px; font-size: 11.5px; font-weight: 800; letter-spacing: 0.3px; white-space: nowrap;
+  flex: 0 0 158px; font-size: 15px; font-weight: 900; letter-spacing: 0.3px; white-space: nowrap;
 }
 #glow-label { color: #ffd97a; }
 #detection-track, #glow-track {
@@ -74,7 +85,7 @@ body { font-family: "Trebuchet MS", "Segoe UI", Verdana, sans-serif; color: #f4e
   position: fixed; left: 50%; bottom: 10px; z-index: 4; transform: translateX(-50%);
   display: flex; gap: 14px; align-items: center;
   background: rgba(9, 38, 54, 0.88); border: 1.5px solid #7fc4e8; border-radius: 999px;
-  padding: 8px 16px; font-size: 13px; font-weight: 700; white-space: nowrap;
+  padding: 10px 20px; font-size: 16px; font-weight: 800; white-space: nowrap;
 }
 .gadget b { color: #ffd97a; }
 .gadget.spent { opacity: 0.38; }
@@ -83,21 +94,6 @@ kbd {
   background: #f4ecd8; color: #123; border-radius: 4px; padding: 0 6px;
   font-family: inherit; font-weight: 900; font-size: 12px; margin-right: 4px;
 }
-
-#legend-card {
-  position: fixed; right: 10px; bottom: 10px; z-index: 4;
-  display: flex; gap: 13px; align-items: center;
-  background: rgba(9, 38, 54, 0.88); border: 1.5px solid #7fc4e8; border-radius: 999px;
-  padding: 8px 15px; font-size: 12.5px; color: #ffe9a8; white-space: nowrap;
-}
-#legend-card b { color: #fff; }
-.swatch {
-  display: inline-block; width: 12px; height: 12px; border-radius: 50%;
-  margin-right: 6px; vertical-align: -1px; border: 1.5px solid rgba(255, 255, 255, 0.75);
-}
-.swatch-water { background: #37c8d8; }
-.swatch-straw { background: #e8c85a; border-radius: 3px; }
-.swatch-gull { background: #f4f6f8; }
 
 /* ---- debrief -------------------------------------------------------------- */
 #debrief {
@@ -117,7 +113,8 @@ kbd {
   border: 3px solid #ffe9a8; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.5);
 }
 #debrief-panel h2 { font-size: 28px; color: #ffe9a8; letter-spacing: 0.6px; text-align: left; }
-#debrief-stats { font-size: 15px; color: #cfe8f5; margin: 6px 0 12px; text-align: left; line-height: 1.5; }
+#debrief-stats { font-size: 15.5px; color: #cfe8f5; margin: 6px 0 12px; text-align: left; line-height: 1.55; }
+.score-why { color: #ffd97a; font-size: 13.5px; }
 #debrief-stats b { color: #ffd97a; }
 #replay-map { background: #7a5230; border: 2px solid #7fc4e8; border-radius: 12px; width: 460px; max-width: 100%; }
 .replay-caption { font-size: 13px; color: #ffd97a; margin-top: 6px; font-weight: 700; }
@@ -130,9 +127,6 @@ kbd {
 }
 #caught-flash[hidden] { display: none; }
 
-@media (max-width: 1180px) {
-  #legend-card { display: none; }
-}
 @media (max-width: 900px) {
   #title-card .counts { display: none; }
   #gadget-bar { display: none; }
@@ -148,15 +142,16 @@ kbd {
   #title-card { top: 8px; left: 8px; padding: 5px 13px 6px; }
   #title-card h1 { font-size: 16px; }
   #stat-pills { top: 46px; left: 8px; right: auto; gap: 5px; }
-  .pill { padding: 4px 10px; font-size: 11.5px; }
-  #objective { top: 80px; left: 8px; font-size: 11.5px; padding: 3px 10px; }
+  .pill { padding: 6px 12px; font-size: 13px; }
+  #objective { top: 84px; left: 8px; font-size: 13.5px; padding: 5px 12px; }
   #banner {
     top: 110px; max-width: calc(100vw - 20px); white-space: normal;
     text-align: center; font-size: 13px; padding: 5px 14px;
   }
-  #gadget-bar, #legend-card { display: none; }
-  #detection-card { left: 8px; bottom: 196px; width: 272px; padding: 6px 11px 7px; }
-  #detection-label, #glow-label { flex-basis: 150px; font-size: 10.5px; }
+  #gadget-bar { display: none; }
+  #combo-chip { bottom: 210px; font-size: 15px; max-width: calc(100vw - 20px); white-space: normal; text-align: center; }
+  #detection-card { left: 8px; bottom: 218px; width: 272px; padding: 6px 11px 7px; }
+  #detection-label, #glow-label { flex-basis: 148px; font-size: 13.5px; }
   #caught-flash { font-size: 46px; }
 
   #touch-deck {
@@ -188,9 +183,9 @@ kbd {
     border: 2px solid #fff3c4; box-shadow: 0 4px 10px rgba(0, 0, 0, 0.5);
     pointer-events: none;
   }
-  .pad-crouch { width: 128px; height: 42px; font-size: 14px; letter-spacing: 1.5px; }
-  #touch-gadgets { display: flex; flex-direction: column; gap: 8px; }
-  .touch-gadget { width: 116px; height: 50px; font-size: 15px; letter-spacing: 0.6px; }
+  .pad-crouch { width: 136px; height: 52px; font-size: 16px; letter-spacing: 1.5px; }
+  #touch-gadgets { display: flex; flex-direction: column; gap: 9px; }
+  .touch-gadget { width: 126px; height: 58px; font-size: 17px; letter-spacing: 0.6px; }
   .touch-gadget b { color: #ffd97a; }
   .touch-gadget.held b { color: #17303f; }
   .touch-gadget.spent { opacity: 0.38; }

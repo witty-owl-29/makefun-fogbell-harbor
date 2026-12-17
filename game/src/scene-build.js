@@ -139,7 +139,27 @@ function makeFigure(THREE, coat, trim, hatColor, skin) {
 }
 
 export function makeSmuggler(THREE) {
-  const root = makeFigure(THREE, 0x1f9e6e, 0xffd97a, 0x146b4a, 0xf2c49b);
+  const root = makeFigure(THREE, 0x0fb573, 0xffffff, 0x0a7a4c, 0xf2c49b);
+  root.scale.setScalar(1.14);
+  // A bright double ring on the deck marks the player at a glance, even
+  // inside overlapping cones and lantern spill. The main loop pulses it.
+  const playerRing = new THREE.Mesh(new THREE.RingGeometry(0.58, 0.72, 40),
+    new THREE.MeshBasicMaterial({ color: 0x2ee66b, transparent: true, opacity: 0.95, depthWrite: false, side: THREE.DoubleSide }));
+  playerRing.rotation.x = -Math.PI / 2;
+  playerRing.position.y = 0.10;
+  playerRing.renderOrder = 6;
+  root.add(playerRing);
+  const playerRingInner = new THREE.Mesh(new THREE.RingGeometry(0.40, 0.47, 36),
+    new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, depthWrite: false, side: THREE.DoubleSide }));
+  playerRingInner.rotation.x = -Math.PI / 2;
+  playerRingInner.position.y = 0.105;
+  playerRingInner.renderOrder = 6;
+  root.add(playerRingInner);
+  root.userData.playerRing = playerRing;
+  // A soft white focus light keeps the smuggler readable against crates.
+  const focusLight = new THREE.PointLight(0xffffff, 7, 5.5, 1.6);
+  focusLight.position.set(0, 3.1, 0);
+  root.add(focusLight);
   // Pointed hood over the hat brim reads instantly as "the sneaky one".
   const hood = add(root.userData.body,
     new THREE.Mesh(new THREE.ConeGeometry(0.30, 0.62, 20), mat(THREE, 0x146b4a, 0.92)), -0.10, 2.02, 0);
@@ -159,7 +179,7 @@ export function makeSmuggler(THREE) {
   }
   const handle = add(lantern, new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.022, 8, 18, Math.PI), brass), 0, 0.24, 0);
   handle.rotation.z = 0;
-  const glow = glowSprite(THREE, 0xffc95e, 2.2);
+  const glow = glowSprite(THREE, 0xffc95e, 1.55);
   lantern.add(glow);
   const light = new THREE.PointLight(0xffb84d, 14, 7.5, 1.8);
   light.position.set(0.2, 0.3, 0);
@@ -186,9 +206,10 @@ export function makeSmuggler(THREE) {
   root.add(spillCore);
   root.userData.glowSpill = spill;
   root.userData.glowSpillCore = spillCore;
-  const label = makeLabel(THREE, 'YOU', '#0d3a52', '#8ef0b3', 0.62);
-  label.position.set(0, 2.62, 0);
+  const label = makeLabel(THREE, '▼ YOU', '#0a7a4c', '#ffffff', 0.92, 52);
+  label.position.set(0, 2.78, 0);
   root.add(label);
+  root.userData.youLabel = label;
   return root;
 }
 
@@ -221,10 +242,10 @@ export function makeWarden(THREE) {
 // ---- vision cones ----------------------------------------------------------
 // A flat fan whose every ray stops at the first cover face, so players can SEE
 // crates and masts cutting the cone — the raycast is the picture, not a promise.
-// Three rings (eye, mid, rim) carry a vertex-alpha gradient: saturated and
-// near-solid at the watcher, fading to a soft rim, so overlapping cones stay
-// readable instead of washing the deck pale. Tint encodes state at a glance:
-// soft yellow = calm, orange = investigating, red = seeing you right now.
+// Three rings (eye, mid, rim) carry a vertex-alpha gradient. One threat
+// language only — pale amber calm, orange investigating, red seeing you —
+// and strength is relevance: the main threat is bright, distant cones are
+// a faint outline, so overlaps never wash the deck or hide the real danger.
 
 export function makeVisionCone(THREE, color, opacity) {
   const segments = 28;
@@ -274,12 +295,12 @@ export function setConeTint(THREE, mesh, hex, strength = 1) {
     colors[vertex * 4 + 2] = Math.min(1, tint.b + lighten * 0.7);
     colors[vertex * 4 + 3] = alpha * strength;
   };
-  paint(0, 0.96, 0.06);
-  for (let i = 0; i < ringCount; i++) paint(1 + i, 0.74, 0.02);
-  for (let i = 0; i < ringCount; i++) paint(1 + ringCount + i, 0.40, 0);
+  paint(0, 0.80, 0.06);
+  for (let i = 0; i < ringCount; i++) paint(1 + i, 0.50, 0.02);
+  for (let i = 0; i < ringCount; i++) paint(1 + ringCount + i, 0.22, 0);
   mesh.geometry.attributes.color.needsUpdate = true;
   mesh.userData.edge.material.color.setHex(hex);
-  mesh.userData.edge.material.opacity = 0.55 + 0.45 * Math.min(1, strength);
+  mesh.userData.edge.material.opacity = 0.16 + 0.80 * Math.min(1, strength);
 }
 
 export function updateVisionCone(mesh, ox, oz, angle, range, halfAngle, rayHit) {
@@ -317,10 +338,28 @@ export function updateVisionCone(mesh, ox, oz, angle, range, halfAngle, rayHit) 
   mesh.userData.edge.geometry.attributes.position.needsUpdate = true;
 }
 
-export function makeNoiseRing(THREE, color = 0x54e0f0) {
+// Pulsing red ring parked under the single most dangerous watcher, so the
+// player always knows which threat to read first.
+export function makeThreatMarker(THREE) {
+  const group = new THREE.Group();
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.62, 0.80, 40),
+    new THREE.MeshBasicMaterial({ color: 0xff3b30, transparent: true, opacity: 0.95, depthWrite: false, side: THREE.DoubleSide }));
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.11;
+  ring.renderOrder = 6;
+  group.add(ring);
+  const label = makeLabel(THREE, '▼ MAIN THREAT', '#8f1d1d', '#ffffff', 0.78, 40);
+  label.position.set(0, 3.35, 0);
+  group.add(label);
+  group.visible = false;
+  group.userData = { ring, label };
+  return group;
+}
+
+export function makeNoiseRing(THREE, color = 0xffd97a) {
   const mesh = new THREE.Mesh(
-    new THREE.RingGeometry(0.86, 1.0, 44),
-    new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide }));
+    new THREE.RingGeometry(0.955, 1.0, 44),
+    new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.6, depthWrite: false, side: THREE.DoubleSide }));
   mesh.rotation.x = -Math.PI / 2;
   mesh.position.y = 0.09;
   mesh.renderOrder = 4;
@@ -484,9 +523,9 @@ function makeFoghornPost(THREE) {
   horn.rotation.z = Math.PI / 2;
   add(head, cyl(THREE, 0.13, 0.13, 0.4, brass, 12), -0.12, 0, 0).rotation.z = Math.PI / 2;
   const eye = add(head, ball(THREE, 0.17,
-    new THREE.MeshStandardMaterial({ color: 0xbfeaff, emissive: 0x54c8f0, emissiveIntensity: 2.2, roughness: 0.25 }), 16, 12),
+    new THREE.MeshStandardMaterial({ color: 0xffe9a8, emissive: 0xffa812, emissiveIntensity: 2.2, roughness: 0.25 }), 16, 12),
     0.12, 0.34, 0, false, false);
-  const glow = glowSprite(THREE, 0x9fe4ff, 1.7);
+  const glow = glowSprite(THREE, 0xffd97a, 1.4);
   glow.position.set(0.3, 0.1, 0);
   head.add(glow);
   group.add(head);
@@ -556,10 +595,17 @@ function makeExitBoat(THREE) {
   const glow = glowSprite(THREE, 0x8ef0b3, 2.6);
   glow.position.set(0.75, 4.25, 0);
   group.add(glow);
-  const label = makeLabel(THREE, 'EXIT BOAT', '#0d3a52', '#8ef0b3', 0.95);
-  label.position.set(-0.2, 3.35, 0);
+  const label = makeLabel(THREE, '▼ EXIT BOAT', '#0a7a4c', '#ffffff', 1.45, 50);
+  label.position.set(-0.85, 3.85, 0);
   group.add(label);
-  group.userData = { lamp, glow, label, sail };
+  // A big bouncing green arrow over the boarding point: the objective must
+  // out-shout every lamp, sail and cone on the pier.
+  const arrow = add(group, new THREE.Mesh(new THREE.ConeGeometry(0.62, 1.3, 20),
+    new THREE.MeshBasicMaterial({ color: 0x12d95c })),
+    -2.4, 3.1, 0, false, false);
+  arrow.renderOrder = 8;
+  arrow.rotation.x = Math.PI;
+  group.userData = { lamp, glow, label, sail, arrow };
   return group;
 }
 
@@ -671,7 +717,7 @@ export function buildPier(THREE, level, pierIndex) {
   // Shallows: glowing tide pools with concentric splash rings.
   for (const [sx, sz, r] of level.shallows) {
     const pool = new THREE.Mesh(new THREE.CircleGeometry(r, 36),
-      new THREE.MeshStandardMaterial({ color: 0x2fb9cf, roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.88 }));
+      new THREE.MeshStandardMaterial({ color: 0x1f8ea3, roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.80 }));
     pool.rotation.x = -Math.PI / 2;
     pool.position.set(sx, 0.035, sz);
     pool.receiveShadow = true;
@@ -824,9 +870,9 @@ export function buildPier(THREE, level, pierIndex) {
   group.add(exitRing);
   // A soft green beacon column over the boarding ring: the goal reads from
   // anywhere on the pier without a UI arrow.
-  const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.95, 4.6, 20, 1, true),
+  const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 1.12, 5.2, 20, 1, true),
     new THREE.MeshBasicMaterial({
-      color: 0x2ee66b, transparent: true, opacity: 0.13, depthWrite: false,
+      color: 0x2ee66b, transparent: true, opacity: 0.24, depthWrite: false,
       side: THREE.DoubleSide, blending: THREE.AdditiveBlending }));
   beam.position.set(10.15, 2.3, level.exitZ);
   beam.renderOrder = 5;

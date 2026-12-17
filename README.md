@@ -20,9 +20,17 @@ pier ends with a grade (S–D) and an animated route replay debrief.
 The lantern is the core risk: its glow level stretches vision cones and
 speeds detection while bright, and crouching or muffle oil dims it back —
 the HUD glow meter and the light pool on the deck show the exact level the
-wardens are reacting to. Vision cones are gradient fans (soft yellow calm,
-orange investigating, red seeing you) whose rays stop at cover. Reaching the
-exit boat triggers a sparkle celebration before the score debrief.
+wardens are reacting to. Vision cones speak one threat language (pale amber
+calm, orange investigating, red seeing you) and only the main threat burns
+bright — distant cones fade to a thin outline, with a pulsing MAIN THREAT
+ring under the most dangerous watcher. Wardens who see you call colleagues
+in, and when you break sight they fan out to search your last-seen spot.
+Gadget combinations are real: Bell + Smoke is a blind diversion that holds
+investigating wardens and drains suspicion; Oil + Crouch is a ghost pass
+with a nearly dead lantern. Each debrief breaks the score down line by line
+(base, unseen/time/combo bonuses, detection/catch/gadget penalties) next to
+your best score for that pier. Reaching the exit boat triggers a sparkle
+celebration before the score debrief.
 
 ## Play
 

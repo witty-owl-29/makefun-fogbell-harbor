@@ -101,15 +101,28 @@ export function moveWithCollision(pos, dx, dz, radius, cover, deck) {
   else if (!collides(pos.x, pos.z + dz, radius, cover, deck)) pos.z += dz;
 }
 
-// Numeric pier score (0..1000) shown in the debrief next to the letter grade,
-// so a replay run has a number to beat, not just a letter.
-export function scorePier({ seconds, catches, peakDetection, gadgetsUsed }) {
-  let score = 1000;
-  score -= Math.max(0, seconds - 35) * 4;
-  score -= catches * 260;
-  score -= peakDetection * 2.2;
-  score -= gadgetsUsed * 35;
-  return Math.max(0, Math.round(score));
+// Professional pier score (0..1000) with a visible breakdown: the debrief
+// shows every bonus and penalty, so the final grade explains itself.
+// Base 800 + unseen bonus + time bonus + combo bonus, minus peak detection,
+// suspicion episodes, catches and gadget spend.
+export function scoreBreakdown({ seconds, catches, peakDetection, gadgetsUsed, detections = 0, combosUsed = 0 }) {
+  const unseen = catches === 0 && peakDetection < 30;
+  const lines = [
+    { label: 'Base crossing', points: 800 },
+    { label: unseen ? 'Unseen bonus' : 'Unseen bonus (missed)', points: unseen ? 120 : 0 },
+    { label: 'Time bonus', points: Math.max(0, Math.round(80 - Math.max(0, seconds - 45) * 3)) },
+    { label: 'Combo bonus', points: Math.min(80, combosUsed * 40) },
+    { label: `Peak detection ${Math.round(peakDetection)}%`, points: -Math.round(peakDetection * 1.6) },
+    { label: `Suspicion episodes x${detections}`, points: -detections * 30 },
+    { label: `Caught x${catches}`, points: -catches * 220 },
+    { label: `Gadgets used x${gadgetsUsed}`, points: -gadgetsUsed * 25 },
+  ];
+  const total = Math.max(0, Math.min(1000, lines.reduce((sum, l) => sum + l.points, 0)));
+  return { total, lines, unseen };
+}
+
+export function scorePier(stats) {
+  return scoreBreakdown(stats).total;
 }
 
 export function gradePier(stats) {

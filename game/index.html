@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>FOGBELL HARBOR — smuggle the lit lantern past 24 wardens</title>
+<link rel="icon" href="data:,">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -15,13 +16,12 @@
 </header>
 
 <nav id="stat-pills" aria-label="Pier status">
-  <span class="pill">PIER <b id="pill-pier">1/6</b></span>
-  <span class="pill">WARDENS <b id="pill-wardens">3</b></span>
-  <span class="pill">FOGHORNS <b id="pill-foghorns">1</b></span>
+  <span class="pill">PIER <b id="pill-pier">1/6</b> &middot; WARDENS <b id="pill-wardens">3</b> &middot; FOGHORNS <b id="pill-foghorns">1</b></span>
 </nav>
 
 <div id="banner" role="status"></div>
-<div id="objective">WASD move &middot; Shift crouch-silent &middot; reach <b>EXIT BOAT</b></div>
+<div id="objective">Reach <b>EXIT BOAT</b> &middot; WASD &middot; Shift crouch</div>
+<div id="combo-chip" role="status"></div>
 
 <section id="detection-card" aria-label="Detection and lantern glow meters">
   <div class="meter-row">
@@ -29,23 +29,16 @@
     <div id="detection-track"><div id="detection-fill"></div></div>
   </div>
   <div class="meter-row">
-    <span id="glow-label">LANTERN GLOW — bright, seen farther</span>
+    <span id="glow-label">LANTERN 100%</span>
     <div id="glow-track"><div id="glow-fill"></div></div>
   </div>
 </section>
 
 <section id="gadget-bar" aria-label="Gadgets">
-  <span class="gadget" id="gadget-bell"><kbd>1</kbd> Bell lure <b>&times;2</b></span>
-  <span class="gadget" id="gadget-smoke"><kbd>2</kbd> Salt-fish smoke <b>&times;2</b></span>
-  <span class="gadget" id="gadget-oil"><kbd>3</kbd> Muffle oil <b>&times;2</b></span>
-  <span class="gadget hint"><kbd>R</kbd> restart pier</span>
+  <span class="gadget" id="gadget-bell"><kbd>1</kbd> Bell <b>&times;2</b></span>
+  <span class="gadget" id="gadget-smoke"><kbd>2</kbd> Smoke <b>&times;2</b></span>
+  <span class="gadget" id="gadget-oil"><kbd>3</kbd> Oil <b>&times;2</b></span>
 </section>
-
-<aside id="legend-card" aria-label="Noise legend">
-  <span><span class="swatch swatch-water"></span>Shallows = <b>noise</b></span>
-  <span><span class="swatch swatch-straw"></span>Straw = <b>silent</b></span>
-  <span><span class="swatch swatch-gull"></span>Gulls = <b>alarms</b></span>
-</aside>
 
 <div id="debrief" hidden>
   <div id="debrief-panel">
