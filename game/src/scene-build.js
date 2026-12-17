@@ -673,7 +673,7 @@ export function buildPier(THREE, level, pierIndex) {
   };
 
   // Water with drifting light streaks.
-  const water = add(group, new THREE.Mesh(new THREE.PlaneGeometry(90, 60), mat(THREE, 0x14657e, 0.35, 0.1)), 0, -0.62, 0, false, true);
+  const water = add(group, new THREE.Mesh(new THREE.PlaneGeometry(90, 60), mat(THREE, 0x0a3a52, 0.35, 0.1)), 0, -0.62, 0, false, true);
   water.rotation.x = -Math.PI / 2;
   const streakMat = new THREE.MeshBasicMaterial({ color: 0x9fe4ff, transparent: true, opacity: 0.28, depthWrite: false });
   let seed = 987 + pierIndex * 331;
@@ -688,19 +688,21 @@ export function buildPier(THREE, level, pierIndex) {
     animated.waterStreaks.push({ mesh: streak, speed: 0.25 + rand() * 0.5, baseX: sx });
   }
 
-  // Deck planks with alternating wet-wood tones and dark seams.
-  const plankTones = [level.theme, 0x96683c, 0x7d5130, 0xa9743f];
+  // Deck planks: deep slate-brown night wood (dark-floor variant). The floor
+  // sits far below every actor in value, so the green player, amber-red
+  // vision cones, lantern pools and pale crates all read by contrast first.
+  const plankTones = [0x2e2119, 0x261a12, 0x37271b, 0x1f150e];
   for (let row = 0; row < 14; row++) {
     const z = -6.5 + row * 1.0 + 0.5;
     const plank = add(group, box(THREE, 22.8, 0.36, 0.94, mat(THREE, plankTones[(row + pierIndex) % 4], 0.82)), 0, -0.18, z, false, true);
     plank.receiveShadow = true;
     for (let joint = 0; joint < 4; joint++) {
-      add(group, box(THREE, 0.07, 0.02, 0.94, mat(THREE, 0x4a2f18, 0.95)),
+      add(group, box(THREE, 0.07, 0.02, 0.94, mat(THREE, 0x140d07, 0.95)),
         -8.5 + joint * 5.6 + ((row * 7) % 3), 0.012, z, false, true);
     }
   }
   // Edge beams, pilings and bollards.
-  const beamMat = mat(THREE, 0x5a3a20, 0.9);
+  const beamMat = mat(THREE, 0x1a110a, 0.9);
   for (const side of [-1, 1]) {
     add(group, box(THREE, 23.2, 0.5, 0.45, beamMat), 0, -0.12, side * 6.95, false, true);
     add(group, box(THREE, 0.45, 0.5, 14.3, beamMat), side * 11.55, -0.12, 0, false, true);

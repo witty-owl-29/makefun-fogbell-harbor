@@ -33,19 +33,19 @@ const scene = new THREE.Scene();
   sky.width = 4; sky.height = 256;
   const g = sky.getContext('2d');
   const grad = g.createLinearGradient(0, 0, 0, 256);
-  grad.addColorStop(0, '#7fb8cc'); grad.addColorStop(0.45, '#3d7f9c'); grad.addColorStop(1, '#14506b');
+  grad.addColorStop(0, '#4d8296'); grad.addColorStop(0.45, '#265a74'); grad.addColorStop(1, '#0c364c');
   g.fillStyle = grad; g.fillRect(0, 0, 4, 256);
   const texture = new THREE.CanvasTexture(sky);
   texture.colorSpace = THREE.SRGBColorSpace;
   scene.background = texture;
 }
-scene.fog = new THREE.Fog(0x5e93a8, 36, 88);
+scene.fog = new THREE.Fog(0x3d6a80, 36, 88);
 
 const camera = new THREE.PerspectiveCamera(40, 16 / 9, 0.1, 160);
 camera.position.set(0, 17.8, 15.9);
 camera.lookAt(0, 0, -0.5);
 
-scene.add(new THREE.HemisphereLight(0xbfe4f5, 0x4a3826, 0.95));
+scene.add(new THREE.HemisphereLight(0xa8cfe2, 0x241a10, 0.82));
 const moonlight = new THREE.DirectionalLight(0xfff1d6, 2.0);
 moonlight.position.set(-9, 17, 8);
 moonlight.castShadow = true;
