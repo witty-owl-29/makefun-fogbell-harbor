@@ -11,8 +11,7 @@
 
 <header id="title-card">
   <h1><span class="bell-mark" aria-hidden="true"></span>FOGBELL HARBOR</h1>
-  <p>Smuggle the lit lantern to the exit boat — the glow betrays you</p>
-  <p class="counts">6 piers &middot; 24 wardens &middot; 9 foghorns &middot; bell lures + noise rings</p>
+  <p class="counts">6 piers &middot; 24 wardens &middot; 9 foghorns</p>
 </header>
 
 <nav id="stat-pills" aria-label="Pier status">
@@ -24,9 +23,15 @@
 <div id="banner" role="status"></div>
 <div id="objective">WASD move &middot; Shift crouch-silent &middot; reach <b>EXIT BOAT</b></div>
 
-<section id="detection-card" aria-label="Detection meter">
-  <div id="detection-label">DETECTION — hidden in the fog</div>
-  <div id="detection-track"><div id="detection-fill"></div></div>
+<section id="detection-card" aria-label="Detection and lantern glow meters">
+  <div class="meter-row">
+    <span id="detection-label">DETECTION 0%</span>
+    <div id="detection-track"><div id="detection-fill"></div></div>
+  </div>
+  <div class="meter-row">
+    <span id="glow-label">LANTERN GLOW — bright, seen farther</span>
+    <div id="glow-track"><div id="glow-fill"></div></div>
+  </div>
 </section>
 
 <section id="gadget-bar" aria-label="Gadgets">
@@ -37,9 +42,9 @@
 </section>
 
 <aside id="legend-card" aria-label="Noise legend">
-  <p><span class="swatch swatch-water"></span>Shallows splash = <b>noise ring</b></p>
-  <p><span class="swatch swatch-straw"></span>Straw mats = <b>silent</b></p>
-  <p><span class="swatch swatch-gull"></span>Gulls = <b>living alarms</b></p>
+  <span><span class="swatch swatch-water"></span>Shallows = <b>noise</b></span>
+  <span><span class="swatch swatch-straw"></span>Straw = <b>silent</b></span>
+  <span><span class="swatch swatch-gull"></span>Gulls = <b>alarms</b></span>
 </aside>
 
 <div id="debrief" hidden>
@@ -54,16 +59,15 @@
   </div>
 </div>
 
-<!-- Touch deck: rendered only for coarse pointers / narrow screens (see style.css).
-     Hold-buttons feed the same key set the keyboard uses; tap-buttons call the
-     same gadget functions, so touch and keyboard can never drift apart. -->
+<!-- Touch deck: rendered only for coarse pointers / narrow screens (see style.css),
+     so the desktop frame stays clean. The analog joystick feeds the same movement
+     reader as the keyboard; gadget taps call the same gadget functions. -->
 <div id="touch-deck" aria-label="Touch controls">
-  <div id="touch-pad" aria-label="Movement pad">
-    <button type="button" class="pad-btn pad-up" data-hold="w" aria-label="Move forward">&#9650;</button>
-    <button type="button" class="pad-btn pad-left" data-hold="a" aria-label="Move left">&#9664;</button>
-    <button type="button" class="pad-btn pad-down" data-hold="s" aria-label="Move backward">&#9660;</button>
-    <button type="button" class="pad-btn pad-right" data-hold="d" aria-label="Move right">&#9654;</button>
-    <button type="button" class="pad-btn pad-crouch" data-hold="shift" aria-label="Hold to crouch silently">CROUCH</button>
+  <div id="touch-move">
+    <div id="joystick" aria-label="Virtual joystick: drag to move">
+      <div id="joystick-knob"></div>
+    </div>
+    <button type="button" class="pad-crouch" data-hold="shift" aria-label="Hold to crouch silently">CROUCH</button>
   </div>
   <div id="touch-gadgets" aria-label="Gadget buttons">
     <button type="button" class="touch-gadget" id="touch-bell" data-tap="bell">BELL <b id="touch-count-bell">&times;2</b></button>

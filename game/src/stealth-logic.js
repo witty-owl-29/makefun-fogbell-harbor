@@ -101,12 +101,19 @@ export function moveWithCollision(pos, dx, dz, radius, cover, deck) {
   else if (!collides(pos.x, pos.z + dz, radius, cover, deck)) pos.z += dz;
 }
 
-export function gradePier({ seconds, catches, peakDetection, gadgetsUsed }) {
+// Numeric pier score (0..1000) shown in the debrief next to the letter grade,
+// so a replay run has a number to beat, not just a letter.
+export function scorePier({ seconds, catches, peakDetection, gadgetsUsed }) {
   let score = 1000;
   score -= Math.max(0, seconds - 35) * 4;
   score -= catches * 260;
   score -= peakDetection * 2.2;
   score -= gadgetsUsed * 35;
+  return Math.max(0, Math.round(score));
+}
+
+export function gradePier(stats) {
+  const score = scorePier(stats);
   if (score >= 860) return 'S';
   if (score >= 720) return 'A';
   if (score >= 560) return 'B';

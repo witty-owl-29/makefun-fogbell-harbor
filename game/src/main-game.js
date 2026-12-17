@@ -7,11 +7,11 @@ import * as THREE from '../vendor/three.min.js';
 import { PIERS, DECK, TUNING, TOTAL_WARDENS, TOTAL_FOGHORNS } from './levels.js';
 import {
   buildPier, makeSmuggler, makeWarden, makeVisionCone, updateVisionCone,
-  makeNoiseRing, makeSmokeCloud, makeBellLure,
+  setConeTint, makeNoiseRing, makeSmokeCloud, makeBellLure, makeSparkleBurst,
 } from './scene-build.js';
 import {
   angleWrap, angleLerp, rayHitCover, visionStrength, surfaceAt,
-  moveWithCollision, gradePier, gradeTotal,
+  lineOfSightBlocked, moveWithCollision, gradePier, gradeTotal, scorePier,
 } from './stealth-logic.js';
 import { ensureAudio, sfx } from './harbor-audio.js';
 
@@ -91,6 +91,11 @@ const state = {
   staged: false,
   suspicionCooldown: 0,
   walkCycle: 0,
+  glow: 1,
+  celebrating: false,
+  celebrateT: 0,
+  sparkles: null,
+  lastScore: 0,
 };
 
 const keys = new Set();
@@ -118,7 +123,8 @@ function clearPierObjects() {
   for (const cloud of state.smokeClouds) scene.remove(cloud.mesh);
   if (state.bell) scene.remove(state.bell.mesh);
   for (const ring of state.rings) scene.remove(ring.mesh);
-  state.smokeClouds = []; state.bell = null; state.rings = [];
+  if (state.sparkles) scene.remove(state.sparkles);
+  state.smokeClouds = []; state.bell = null; state.rings = []; state.sparkles = null;
 }
 
 function loadPier(index) {
@@ -140,7 +146,7 @@ function loadPier(index) {
   state.wardens = state.level.wardens.map((waypoints, i) => {
     const mesh = makeWarden(THREE);
     scene.add(mesh);
-    const cone = makeVisionCone(THREE, 0xff9500, 0.48);
+    const cone = makeVisionCone(THREE, 0xffa812, 1);
     scene.add(cone);
     const [x, z] = waypoints[0];
     const [nx, nz] = waypoints[1] || waypoints[0];
@@ -152,7 +158,7 @@ function loadPier(index) {
   });
 
   state.foghorns = state.level.foghorns.map(([x, z, base, sweep, speed], i) => {
-    const cone = makeVisionCone(THREE, 0x54c8f0, 0.34);
+    const cone = makeVisionCone(THREE, 0x54c8f0, 0.85);
     scene.add(cone);
     return { x, z, base, sweep, speed, angle: base, phase: i * 2.1, cone, seeing: false,
       head: state.built.animated.foghornHeads[i] };
@@ -168,6 +174,7 @@ function loadPier(index) {
   state.gadgets = { bell: 2, smoke: 2, oil: 2 }; state.gadgetsUsed = 0;
   state.muffleT = 0; state.gustActive = false; state.tideActive = false;
   state.eventClock = 0; state.caughtT = 0; state.debriefOpen = false;
+  state.glow = 1; state.celebrating = false; state.celebrateT = 0;
   document.body.classList.remove('debrief-open');
   releaseAllTouchKeys();
   $('debrief').hidden = true;
@@ -182,11 +189,19 @@ function updateHud(force = false) {
   const det = Math.round(state.detection);
   $('detection-fill').style.width = `${det}%`;
   const label = state.seeingNow
-    ? 'DETECTION — break line of sight!'
-    : det > 55 ? 'DETECTION — they suspect something…'
-    : det > 18 ? 'DETECTION — fading into the fog…'
-    : 'DETECTION — hidden in the fog';
+    ? `DETECTION ${det}% — break sight!`
+    : det > 55 ? `DETECTION ${det}% — suspected…`
+    : det > 18 ? `DETECTION ${det}% — fading…`
+    : `DETECTION ${det}% — hidden`;
   if (force || $('detection-label').textContent !== label) $('detection-label').textContent = label;
+  const glowPct = Math.round(state.glow * 100);
+  $('glow-fill').style.width = `${glowPct}%`;
+  const glowLabel = state.muffleT > 0
+    ? `LANTERN GLOW ${glowPct}% — muffled`
+    : state.player && state.player.crouch
+      ? `LANTERN GLOW ${glowPct}% — crouch-dimmed`
+      : `LANTERN GLOW ${glowPct}% — seen farther`;
+  if (force || $('glow-label').textContent !== glowLabel) $('glow-label').textContent = glowLabel;
   const setGadget = (id, name, count) => {
     const el = $(id);
     el.querySelector('b').innerHTML = `&times;${count}`;
@@ -269,15 +284,64 @@ window.addEventListener('keyup', (event) => keys.delete(event.key.toLowerCase())
 window.addEventListener('pointerdown', ensureAudio);
 
 // ---- touch input -----------------------------------------------------------
-// Hold-buttons write into the very same `keys` set as the keyboard, so the
-// movement code needs no second path. The key is registered BEFORE pointer
-// capture is attempted, and capture failure is swallowed: a button must
-// never end up visually pressed but logically dead (or the reverse).
+// The analog joystick writes a vector the movement reader merges with the
+// keyboard; the crouch hold-button writes into the same `keys` set. Keys are
+// registered BEFORE pointer capture is attempted, and capture failure is
+// swallowed: a control must never end up visually pressed but logically dead.
+const joystick = { x: 0, z: 0, magnitude: 0, active: false };
 function releaseAllTouchKeys() {
   for (const btn of document.querySelectorAll('#touch-deck button.held')) {
     btn.classList.remove('held');
     if (btn.dataset.hold) keys.delete(btn.dataset.hold);
   }
+  resetJoystick();
+}
+function resetJoystick() {
+  joystick.x = 0; joystick.z = 0; joystick.magnitude = 0; joystick.active = false;
+  const knob = $('joystick-knob');
+  if (knob) knob.style.transform = 'translate(-50%, -50%)';
+}
+{
+  const base = $('joystick');
+  const knob = $('joystick-knob');
+  let dragId = null;
+  const steer = (event) => {
+    const rect = base.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const maxDrag = rect.width / 2 - 8;
+    let dx = event.clientX - cx;
+    let dy = event.clientY - cy;
+    const dist = Math.hypot(dx, dy);
+    if (dist > maxDrag) { dx = dx / dist * maxDrag; dy = dy / dist * maxDrag; }
+    knob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
+    const nx = dx / maxDrag;
+    const nz = dy / maxDrag;
+    const mag = Math.min(1, Math.hypot(nx, nz));
+    if (mag < 0.16) { joystick.x = 0; joystick.z = 0; joystick.magnitude = 0; }
+    else {
+      joystick.x = nx / mag; joystick.z = nz / mag;
+      joystick.magnitude = Math.min(1, (mag - 0.16) / 0.84);
+    }
+  };
+  base.addEventListener('pointerdown', (event) => {
+    event.preventDefault();
+    ensureAudio();
+    dragId = event.pointerId;
+    joystick.active = true;
+    try { base.setPointerCapture(event.pointerId); } catch { /* steering works without capture */ }
+    steer(event);
+  });
+  base.addEventListener('pointermove', (event) => {
+    if (joystick.active && event.pointerId === dragId) steer(event);
+  });
+  const endDrag = (event) => {
+    if (event.pointerId === dragId) { dragId = null; resetJoystick(); }
+  };
+  base.addEventListener('pointerup', endDrag);
+  base.addEventListener('pointercancel', endDrag);
+  base.addEventListener('lostpointercapture', endDrag);
+  base.addEventListener('contextmenu', (event) => event.preventDefault());
 }
 for (const btn of document.querySelectorAll('[data-hold]')) {
   const key = btn.dataset.hold;
@@ -316,8 +380,8 @@ $('next-pier-btn').addEventListener('click', () => {
 function refreshObjectiveHint() {
   const touchFirst = window.matchMedia('(pointer: coarse)').matches || window.innerWidth <= 700;
   $('objective').innerHTML = touchFirst
-    ? 'Pad move &middot; hold CROUCH to sneak &middot; reach <b>EXIT BOAT</b>'
-    : 'WASD move &middot; Shift crouch-silent &middot; reach <b>EXIT BOAT</b>';
+    ? 'Joystick move &middot; hold CROUCH &middot; reach <b>EXIT BOAT</b>'
+    : 'WASD move &middot; Shift crouch + dim lantern &middot; reach <b>EXIT BOAT</b>';
 }
 window.addEventListener('resize', refreshObjectiveHint);
 refreshObjectiveHint();
@@ -329,8 +393,16 @@ function readMoveInput() {
   if (keys.has('w') || keys.has('arrowup')) dz -= 1;
   if (keys.has('s') || keys.has('arrowdown')) dz += 1;
   const len = Math.hypot(dx, dz);
-  if (len > 0) { dx /= len; dz /= len; }
-  return { dx, dz, crouch: keys.has('shift') };
+  if (len > 0) { dx /= len; dz /= len; return { dx, dz, speedScale: 1, crouch: keys.has('shift') }; }
+  if (joystick.magnitude > 0) {
+    // Analog tilt = analog pace: a gentle push creeps, full tilt strides.
+    return {
+      dx: joystick.x, dz: joystick.z,
+      speedScale: 0.35 + 0.65 * joystick.magnitude,
+      crouch: keys.has('shift'),
+    };
+  }
+  return { dx: 0, dz: 0, speedScale: 0, crouch: keys.has('shift') };
 }
 
 // ---- simulation ------------------------------------------------------------
@@ -359,13 +431,46 @@ function emitNoise(x, z, radius, detectionBump) {
   }
 }
 
+// The lantern glow level (0..1) is a real detection input, not decoration:
+// bright light stretches every vision cone and speeds the detection climb,
+// crouching dims it, muffle oil nearly kills it, smoke smothers it further.
+// Range scale = 0.70 + 0.45*glow (bright 1.15x, muffled ~0.83x);
+// climb scale = 0.45 + 0.85*glow (bright 1.30x, muffled ~0.69x).
+function glowTarget() {
+  const p = state.player;
+  let glow = p.crouch ? 0.55 : 1;
+  if (state.muffleT > 0) glow = 0.28;
+  for (const cloud of state.smokeClouds) {
+    if (Math.hypot(p.x - cloud.x, p.z - cloud.z) < cloud.radius) glow *= 0.6;
+  }
+  return glow;
+}
+function glowRangeScale() { return 0.70 + 0.45 * state.glow; }
+function glowRateScale() { return 0.45 + 0.85 * state.glow; }
+
+// One number drives light, sprite, deck spill and glass, so what the player
+// sees is exactly what the wardens' detection maths is using.
+function syncGlowVisuals() {
+  const u = state.player.mesh.userData;
+  const flicker = 1 + Math.sin(performance.now() * 0.011) * 0.05;
+  u.lanternLight.intensity = (3 + 12 * state.glow) * flicker;
+  u.lanternLight.distance = 3.5 + 4.5 * state.glow;
+  u.lanternGlow.material.opacity = 0.35 + 0.65 * state.glow;
+  const spillRadius = 0.85 + 1.55 * state.glow;
+  u.glowSpill.scale.set(spillRadius, spillRadius, 1);
+  u.glowSpill.material.opacity = 0.10 + 0.22 * state.glow;
+  u.glowSpillCore.scale.setScalar(0.6 + 0.9 * state.glow);
+  u.glowSpillCore.material.opacity = 0.14 + 0.24 * state.glow;
+  u.lanternGlass.material.emissiveIntensity = 0.7 + 1.9 * state.glow;
+}
+
 function updatePlayer(dt) {
   const p = state.player;
   const input = readMoveInput();
   p.crouch = input.crouch;
-  p.moving = (input.dx !== 0 || input.dz !== 0) && state.caughtT <= 0;
+  p.moving = (input.dx !== 0 || input.dz !== 0) && state.caughtT <= 0 && !state.celebrating;
   if (p.moving) {
-    const speed = p.crouch ? TUNING.crouchSpeed : TUNING.playerSpeed;
+    const speed = (p.crouch ? TUNING.crouchSpeed : TUNING.playerSpeed) * input.speedScale;
     moveWithCollision(p, input.dx * speed * dt, input.dz * speed * dt, 0.42, state.cover, DECK);
     p.angle = angleLerp(p.angle, Math.atan2(input.dz, input.dx), dt * 14);
     state.walkCycle += dt * (p.crouch ? 7 : 11);
@@ -374,12 +479,13 @@ function updatePlayer(dt) {
   p.mesh.position.set(p.x, 0, p.z);
   p.mesh.rotation.y = -p.angle;
   animateFigure(p.mesh, state.walkCycle, p.moving, p.crouch, dt);
-  const dimmed = state.muffleT > 0 || p.crouch;
-  const u = p.mesh.userData;
-  u.lanternLight.intensity += ((dimmed ? 5 : 14) - u.lanternLight.intensity) * Math.min(1, dt * 6);
-  u.lanternGlow.material.opacity = dimmed ? 0.55 : 1;
-  u.lantern.position.y = 0.72 + Math.sin(state.walkCycle * 0.5) * (p.moving ? 0.05 : 0.015);
-  u.lantern.rotation.z = Math.sin(state.walkCycle * 0.5) * (p.moving ? 0.16 : 0.05);
+  // Ease the glow toward its target so dimming reads as a physical shutter,
+  // then drive light, sprite and deck spill from the same single number.
+  state.glow += (glowTarget() - state.glow) * Math.min(1, dt * 5);
+  syncGlowVisuals();
+  const lanternMesh = p.mesh.userData.lantern;
+  lanternMesh.position.y = 0.72 + Math.sin(state.walkCycle * 0.5) * (p.moving ? 0.05 : 0.015);
+  lanternMesh.rotation.z = Math.sin(state.walkCycle * 0.5) * (p.moving ? 0.16 : 0.05);
 
   if (p.moving) {
     p.stepTimer -= dt;
@@ -432,7 +538,9 @@ function moveWardenToward(w, tx, tz, speed, dt) {
 function updateWardens(dt, time) {
   for (const w of state.wardens) {
     let moving = false;
-    if (w.investigate) {
+    if (w.pinned) {
+      // Playtest pin: hold pose so detection rates can be measured cleanly.
+    } else if (w.investigate) {
       const inv = w.investigate;
       if (w.lookT > 0) {
         w.lookT -= dt;
@@ -513,33 +621,44 @@ function updateGulls(dt, time) {
 
 function updateDetection(dt) {
   const p = state.player;
-  const rangeScale = state.gustActive ? 0.64 : 1;
+  // Fog gusts shrink cones; a bright lantern stretches them back out.
+  const rangeScale = (state.gustActive ? 0.64 : 1) * glowRangeScale();
   const smoke = state.smokeClouds;
   let strongest = 0;
   for (const w of state.wardens) {
-    const strength = visionStrength(w, p, TUNING.visionRange * rangeScale,
+    let strength = visionStrength(w, p, TUNING.visionRange * rangeScale,
       TUNING.visionHalfAngle, state.cover, smoke);
+    if (strength <= 0 && state.glow > 0.4) {
+      // Glow spill: even outside the cone, a bright lantern nearby catches
+      // the corner of a warden's eye unless cover blocks the light.
+      const dist = Math.hypot(p.x - w.x, p.z - w.z);
+      const spillReach = 1.4 + 2.2 * state.glow;
+      if (dist < spillReach && !lineOfSightBlocked(w.x, w.z, p.x, p.z, state.cover, smoke)) {
+        strength = 0.10 * state.glow * (1 - dist / spillReach);
+      }
+    }
     w.seeing = strength > 0;
-    strongest = Math.max(strongest, strength * 1.0);
-    w.cone.material.color.setHex(w.seeing ? 0xff4747 : (w.investigate ? 0xff7a00 : 0xff9500));
-    w.cone.material.opacity = w.seeing ? 0.58 : 0.48;
+    strongest = Math.max(strongest, strength);
+    if (w.seeing) setConeTint(THREE, w.cone, 0xff3b30, 1);
+    else if (w.investigate) setConeTint(THREE, w.cone, 0xff7a00, 0.95);
+    else setConeTint(THREE, w.cone, 0xffa812, 0.95);
   }
   for (const f of state.foghorns) {
     const strength = visionStrength(f, p, TUNING.foghornRange * rangeScale,
       TUNING.foghornHalfAngle, state.cover, smoke);
     f.seeing = strength > 0;
     strongest = Math.max(strongest, strength * 0.62);
-    f.cone.material.color.setHex(f.seeing ? 0xff4747 : 0x7fd8f5);
-    f.cone.material.opacity = f.seeing ? 0.52 : 0.34;
+    if (f.seeing) setConeTint(THREE, f.cone, 0xff3b30, 1);
+    else setConeTint(THREE, f.cone, 0x54c8f0, 0.8);
   }
   const wasSeeing = state.seeingNow;
   state.seeingNow = strongest > 0;
   state.suspicionCooldown = Math.max(0, state.suspicionCooldown - dt);
   if (state.seeingNow && state.caughtT <= 0) {
     state.lastSeenAgo = 0;
-    let rate = 58 * strongest;
-    if (p.crouch) rate *= 0.52;
-    if (state.muffleT > 0) rate *= 0.5;
+    // Climb speed follows the lantern: bright betrays fast, muffled crawls.
+    let rate = 58 * strongest * glowRateScale();
+    if (p.crouch) rate *= 0.72;
     if (p.surface === 'straw') rate *= 0.8;
     state.detection = Math.min(100, state.detection + rate * dt);
     if (!wasSeeing && state.suspicionCooldown <= 0) {
@@ -623,10 +742,33 @@ function updateEffects(dt, time) {
   const animated = state.built.animated;
   for (const bank of animated.fogBanks) {
     bank.mesh.position.x = bank.baseX + Math.sin(time * (state.gustActive ? 0.5 : 0.16) + bank.phase) * (state.gustActive ? 2.2 : 0.9);
-    bank.mesh.material.opacity = state.gustActive ? 0.38 : 0.22;
+    bank.mesh.material.opacity = state.gustActive ? 0.34 : 0.19;
   }
   for (const streak of animated.waterStreaks) {
     streak.mesh.position.x = streak.baseX + Math.sin(time * streak.speed + streak.baseX) * 0.8;
+    streak.mesh.material.opacity = 0.22 + Math.sin(time * 1.3 + streak.baseX * 2) * 0.08;
+  }
+  for (const foam of animated.foamRings) {
+    const breathe = 1 + Math.sin(time * 1.6 + foam.phase) * 0.22;
+    foam.mesh.scale.set(breathe, breathe, 1);
+    foam.mesh.material.opacity = 0.34 + Math.sin(time * 1.6 + foam.phase) * 0.16;
+  }
+  if (animated.motes) {
+    const pos = animated.motes.points.geometry.attributes.position.array;
+    const base = animated.motes.base;
+    const drift = state.gustActive ? 2.6 : 0.7;
+    for (let i = 0; i < animated.motes.count; i++) {
+      pos[i * 3] = base[i * 3] + Math.sin(time * drift * 0.4 + i * 1.7) * 0.9;
+      pos[i * 3 + 1] = base[i * 3 + 1] + Math.sin(time * 0.8 + i * 2.3) * 0.22;
+      pos[i * 3 + 2] = base[i * 3 + 2] + Math.cos(time * drift * 0.3 + i) * 0.6;
+    }
+    animated.motes.points.geometry.attributes.position.needsUpdate = true;
+  }
+  if (animated.exitBeam) {
+    animated.exitBeam.material.opacity = state.celebrating
+      ? 0.30 + Math.sin(time * 9) * 0.08
+      : 0.17 + Math.sin(time * 2.2) * 0.045;
+    animated.exitBeam.rotation.y = time * 0.7;
   }
   animated.lampGlows.forEach((glow, i) => {
     const s = 2.3 + Math.sin(time * 3.1 + i * 1.9) * 0.16;
@@ -638,12 +780,31 @@ function updateEffects(dt, time) {
   const boat = state.built.boat;
   boat.position.y = -0.35 + Math.sin(time * 1.15) * 0.07;
   boat.rotation.z = Math.sin(time * 0.9) * 0.018;
+  if (boat.userData.sail) boat.userData.sail.rotation.y = Math.sin(time * 1.4) * 0.05;
+  if (boat.userData.glow) {
+    const flare = state.celebrating ? 3.6 + Math.sin(time * 10) * 0.5 : 2.6 + Math.sin(time * 3) * 0.2;
+    boat.userData.glow.scale.set(flare, flare, 1);
+  }
   const ringPulse = 1 + Math.sin(time * 3.4) * 0.10;
   state.built.exitRing.scale.set(ringPulse, ringPulse, 1);
+  if (state.sparkles) {
+    const pos = state.sparkles.geometry.attributes.position.array;
+    const vel = state.sparkles.userData.velocities;
+    for (let i = 0; i < state.sparkles.userData.count; i++) {
+      vel[i * 3 + 1] -= 4.6 * dt;
+      pos[i * 3] += vel[i * 3] * dt;
+      pos[i * 3 + 1] += vel[i * 3 + 1] * dt;
+      pos[i * 3 + 2] += vel[i * 3 + 2] * dt;
+      if (pos[i * 3 + 1] < 0.1) pos[i * 3 + 1] = 0.1;
+    }
+    state.sparkles.geometry.attributes.position.needsUpdate = true;
+    state.sparkles.material.opacity = Math.max(0, Math.min(1, state.celebrateT / 0.9));
+  }
 }
 
 function updateCones() {
-  const rangeScale = state.gustActive ? 0.64 : 1;
+  // The drawn cone is the detection cone: same gust shrink, same glow stretch.
+  const rangeScale = (state.gustActive ? 0.64 : 1) * glowRangeScale();
   const rayHit = (ox, oz, angle, range) => rayHitCover(ox, oz, angle, state.cover, range);
   for (const w of state.wardens) {
     updateVisionCone(w.cone, w.x, w.z, w.angle, TUNING.visionRange * rangeScale, TUNING.visionHalfAngle, rayHit);
@@ -708,15 +869,49 @@ function drawReplay(progress) {
   }
 }
 
-function completePier() {
-  const grade = gradePier({
+// Reaching the boat earns a beat of theatre before the paperwork: sparkles,
+// a flaring beacon, the smuggler hopping aboard — then the debrief panel.
+function startCelebration() {
+  state.celebrating = true;
+  state.celebrateT = 1.6;
+  const exit = state.built.exit;
+  state.sparkles = makeSparkleBurst(THREE);
+  state.sparkles.position.set(exit.x, 0.4, exit.z);
+  scene.add(state.sparkles);
+  showBanner('ABOARD! The lantern sails — pier cleared!', 1.8);
+  sfx.cleared();
+  releaseAllTouchKeys();
+}
+
+function updateCelebration(dt) {
+  state.celebrateT -= dt;
+  const p = state.player;
+  const boatX = 11.6, boatZ = state.built.exit.z;
+  const hop = Math.max(0, Math.sin(Math.min(1, 1 - state.celebrateT / 1.6) * Math.PI));
+  p.x += (boatX - p.x) * Math.min(1, dt * 3.2);
+  p.z += (boatZ - p.z) * Math.min(1, dt * 3.2);
+  p.mesh.position.set(p.x, hop * 0.55, p.z);
+  p.mesh.rotation.y = -0.3;
+  const u = p.mesh.userData;
+  u.armR.rotation.z = -2.6 + Math.sin(performance.now() * 0.012) * 0.35;
+  u.armL.rotation.z = 0.4;
+  if (state.celebrateT <= 0) {
+    state.celebrating = false;
+    if (state.sparkles) { scene.remove(state.sparkles); state.sparkles = null; }
+    showDebrief();
+  }
+}
+
+function showDebrief() {
+  const stats = {
     seconds: state.pierTime, catches: state.catches,
     peakDetection: state.peakDetection, gadgetsUsed: state.gadgetsUsed,
-  });
+  };
+  const grade = gradePier(stats);
+  state.lastScore = scorePier(stats);
   state.grades[state.pierIndex] = grade;
   state.debriefOpen = true;
   state.replayT = 0;
-  sfx.cleared();
   const last = state.pierIndex === PIERS.length - 1;
   $('debrief-grade').textContent = grade;
   $('debrief-title').textContent = last
@@ -725,7 +920,8 @@ function completePier() {
   const mins = Math.floor(state.pierTime / 60);
   const secs = Math.floor(state.pierTime % 60);
   $('debrief-stats').innerHTML =
-    `Pier ${state.pierIndex + 1}/6 &middot; time ${mins}:${String(secs).padStart(2, '0')} &middot; ` +
+    `<b>Score ${state.lastScore}/1000</b> &middot; Pier ${state.pierIndex + 1}/6 &middot; ` +
+    `time ${mins}:${String(secs).padStart(2, '0')} &middot; ` +
     `peak detection ${Math.round(state.peakDetection)}% &middot; spotted ${state.catches}&times; &middot; ` +
     `gadgets ${state.gadgetsUsed}` +
     (last ? `<br>Grades: ${state.grades.join(' · ')} — the lantern sails at dawn.` : '');
@@ -750,16 +946,30 @@ function advanceAfterDebrief() {
 }
 
 function checkExit() {
-  if (state.debriefOpen || state.caughtT > 0) return;
+  if (state.debriefOpen || state.caughtT > 0 || state.celebrating) return;
   const p = state.player;
-  if (Math.hypot(p.x - state.built.exit.x, p.z - state.built.exit.z) < 1.05) completePier();
+  if (Math.hypot(p.x - state.built.exit.x, p.z - state.built.exit.z) < 1.05) startCelebration();
 }
 
 // ---- main loop ---------------------------------------------------------------
 
+// Portrait phones get a pulled-back, steeper camera so the whole pier width
+// (west steps to exit boat) stays in frame; landscape/desktop keep the
+// composed 16:9 shot. The fit is continuous, so rotating never jumps.
+let cameraBaseY = 17.8;
+let cameraBaseZ = 15.9;
+let cameraFollow = 0.045;
 function resize() {
   renderer.setSize(window.innerWidth, window.innerHeight);
-  camera.aspect = window.innerWidth / window.innerHeight;
+  const aspect = window.innerWidth / window.innerHeight;
+  camera.aspect = aspect;
+  const fit = Math.max(1, Math.min(3.1, 1.5 / aspect));
+  cameraBaseY = 17.8 * Math.sqrt(fit);
+  cameraBaseZ = 15.9 * fit;
+  camera.fov = aspect < 0.8 ? 48 : 40;
+  // Narrow screens also pan gently with the smuggler, so the player and the
+  // nearest wardens never slide off the edge of a portrait frame.
+  cameraFollow = aspect < 0.9 ? 0.34 : 0.045;
   camera.updateProjectionMatrix();
 }
 window.addEventListener('resize', resize);
@@ -772,7 +982,12 @@ function frame(now) {
   const dt = Math.min(0.1, (now - lastTime) / 1000);
   lastTime = now;
   elapsed += dt;
-  if (!state.debriefOpen && !state.staged) {
+  if (state.celebrating && !state.staged) {
+    updateCelebration(dt);
+    updateWardens(dt, elapsed);
+    updateFoghorns(dt, elapsed);
+    updateGulls(dt, elapsed);
+  } else if (!state.debriefOpen && !state.staged) {
     state.pierTime += dt;
     updatePlayer(dt);
     updateWardens(dt, elapsed);
@@ -789,7 +1004,9 @@ function frame(now) {
   updateEffects(dt, elapsed);
   updateCones();
   const p = state.player;
-  camera.position.x += ((p.x * 0.045) - camera.position.x) * Math.min(1, dt * 2);
+  camera.position.x += ((p.x * cameraFollow) - camera.position.x) * Math.min(1, dt * 2);
+  camera.position.y += (cameraBaseY - camera.position.y) * Math.min(1, dt * 3);
+  camera.position.z += (cameraBaseZ - camera.position.z) * Math.min(1, dt * 3);
   camera.lookAt(camera.position.x * 0.6, 0, -0.5);
   updateHud();
   renderer.render(scene, camera);
@@ -827,10 +1044,12 @@ function stage(name) {
     if (state.foghorns[0].head) state.foghorns[0].head.rotation.y = -2.2;
     if (state.foghorns[1].head) state.foghorns[1].head.rotation.y = -2.6;
     state.detection = 46; state.seeingNow = true;
+    state.glow = 1;
     state.wardens[2].seeing = true;
     state.wardens[2].mesh.userData.alert.visible = true;
-    state.wardens[2].cone.material.color.setHex(0xff4747);
-    state.wardens[2].cone.material.opacity = 0.55;
+    setConeTint(THREE, state.wardens[2].cone, 0xff3b30, 1);
+    setConeTint(THREE, state.wardens[0].cone, 0xff7a00, 0.95);
+    state.wardens[0].mesh.userData.query.visible = true;
     spawnRing(-2.7, 1.25, 4.4);
     state.rings[state.rings.length - 1].t = 0.34;
     showBanner('FOG GUST — cones shrink, move now!', 30);
@@ -845,6 +1064,8 @@ function stage(name) {
     if (state.foghorns[0].head) state.foghorns[0].head.rotation.y = -1.1;
     if (state.foghorns[1].head) state.foghorns[1].head.rotation.y = 2.0;
     state.detection = 24; state.seeingNow = false;
+    state.glow = 0.55;
+    showBanner('Crouch-dimmed lantern — cones reach less far', 30);
     spawnRing(2.4, -3.0, 3.6);
     state.rings[state.rings.length - 1].t = 0.3;
   } else if (name === 'gadget') {
@@ -860,12 +1081,13 @@ function stage(name) {
     if (state.foghorns[1].head) state.foghorns[1].head.rotation.y = 1.7;
     useSmoke();
     useBellLure();
-    state.gadgets.bell = 1; state.gadgets.smoke = 1;
+    useMuffleOil();
+    state.gadgets.bell = 1; state.gadgets.smoke = 1; state.gadgets.oil = 1;
+    state.glow = 0.17;
     state.detection = 63; state.seeingNow = true;
     state.wardens[2].seeing = true;
     state.wardens[2].mesh.userData.alert.visible = true;
-    state.wardens[2].cone.material.color.setHex(0xff4747);
-    state.wardens[2].cone.material.opacity = 0.55;
+    setConeTint(THREE, state.wardens[2].cone, 0xff3b30, 1);
     showBanner('Bell lure — 3 wardens drawn away!', 30);
     updateHud(true);
   } else if (name === 'debrief') {
@@ -879,10 +1101,11 @@ function stage(name) {
       [1.6, 2.6], [3.8, 1.2], [5.6, -0.8], [7.6, -1.8], [10.15, -2.2]];
     state.pierTime = 52; state.peakDetection = 41; state.catches = 0; state.gadgetsUsed = 2;
     state.staged = false;
-    completePier();
+    showDebrief();
     state.replayT = 1;
     drawReplay(1);
   }
+  syncGlowVisuals();
   updateCones();
   updateHud(true);
 }
@@ -891,6 +1114,12 @@ window.__fogbell = {
   stage,
   loadPier: (i) => { state.staged = false; loadPier(i); },
   teleport: (x, z) => placePlayer(x, z, state.player.angle),
+  pinWarden: (i, x, z, angle) => {
+    placeWarden(i, x, z, angle);
+    const w = state.wardens[i];
+    w.pinned = true; w.investigate = null; w.pauseT = 0;
+  },
+  joystick: () => ({ ...joystick }),
   setDetection: (v) => { state.detection = v; },
   setEventClock: (v) => { state.eventClock = v; },
   counts: () => ({
@@ -903,6 +1132,11 @@ window.__fogbell = {
     player: { x: state.player.x, z: state.player.z, surface: state.player.surface, crouch: state.player.crouch },
     detection: state.detection,
     seeingNow: state.seeingNow,
+    glow: state.glow,
+    glowRangeScale: glowRangeScale(),
+    glowRateScale: glowRateScale(),
+    celebrating: state.celebrating,
+    score: state.lastScore,
     catches: state.catches,
     gadgets: { ...state.gadgets },
     smokeClouds: state.smokeClouds.length,

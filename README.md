@@ -17,6 +17,13 @@ away when you break line of sight, so a near miss is recoverable. Periodic fog
 gusts shrink every cone; tide surges make the shallows splash louder. Each
 pier ends with a grade (S–D) and an animated route replay debrief.
 
+The lantern is the core risk: its glow level stretches vision cones and
+speeds detection while bright, and crouching or muffle oil dims it back —
+the HUD glow meter and the light pool on the deck show the exact level the
+wardens are reacting to. Vision cones are gradient fans (soft yellow calm,
+orange investigating, red seeing you) whose rays stop at cover. Reaching the
+exit boat triggers a sparkle celebration before the score debrief.
+
 ## Play
 
 Serve `game/` with any static HTTP server and open `index.html` in desktop
@@ -26,6 +33,8 @@ Chrome. No network requests: Three.js is vendored under `game/vendor/`.
 - Shift — crouch (slower, quieter, dimmer lantern)
 - 1 — bell lure · 2 — salt-fish smoke · 3 — muffle oil
 - R — restart pier · Enter — next pier after the debrief
+- Touch: analog virtual joystick (tilt = pace), hold CROUCH, tap gadgets;
+  portrait and landscape layouts both keep the pier and controls in frame
 
 ## Layout
 

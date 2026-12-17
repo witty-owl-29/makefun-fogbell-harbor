@@ -169,6 +169,23 @@ export function makeSmuggler(THREE) {
   root.userData.lanternGlass = glass;
   root.userData.lanternLight = light;
   root.userData.lanternGlow = glow;
+  // Warm pool of lantern light spilled on the deck. Its radius IS the glow
+  // mechanic made visible: bright = wide pool wardens spot from farther,
+  // crouched/oiled = tight pool. The main loop scales it every frame.
+  const spill = new THREE.Mesh(new THREE.CircleGeometry(1, 36),
+    new THREE.MeshBasicMaterial({ color: 0xffbe5a, transparent: true, opacity: 0.30, depthWrite: false }));
+  spill.rotation.x = -Math.PI / 2;
+  spill.position.y = 0.06;
+  spill.renderOrder = 2;
+  root.add(spill);
+  const spillCore = new THREE.Mesh(new THREE.CircleGeometry(0.55, 28),
+    new THREE.MeshBasicMaterial({ color: 0xffd97a, transparent: true, opacity: 0.34, depthWrite: false }));
+  spillCore.rotation.x = -Math.PI / 2;
+  spillCore.position.y = 0.065;
+  spillCore.renderOrder = 2;
+  root.add(spillCore);
+  root.userData.glowSpill = spill;
+  root.userData.glowSpillCore = spillCore;
   const label = makeLabel(THREE, 'YOU', '#0d3a52', '#8ef0b3', 0.62);
   label.position.set(0, 2.62, 0);
   root.add(label);
@@ -204,17 +221,29 @@ export function makeWarden(THREE) {
 // ---- vision cones ----------------------------------------------------------
 // A flat fan whose every ray stops at the first cover face, so players can SEE
 // crates and masts cutting the cone — the raycast is the picture, not a promise.
+// Three rings (eye, mid, rim) carry a vertex-alpha gradient: saturated and
+// near-solid at the watcher, fading to a soft rim, so overlapping cones stay
+// readable instead of washing the deck pale. Tint encodes state at a glance:
+// soft yellow = calm, orange = investigating, red = seeing you right now.
 
 export function makeVisionCone(THREE, color, opacity) {
-  const segments = 26;
+  const segments = 28;
+  const ringCount = segments + 1;
+  const vertexCount = 1 + ringCount * 2;
   const geometry = new THREE.BufferGeometry();
-  const positions = new Float32Array((segments + 2) * 3);
-  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute('position',
+    new THREE.BufferAttribute(new Float32Array(vertexCount * 3), 3));
+  geometry.setAttribute('color',
+    new THREE.BufferAttribute(new Float32Array(vertexCount * 4), 4));
   const indices = [];
-  for (let i = 0; i < segments; i++) indices.push(0, i + 1, i + 2);
+  for (let i = 0; i < segments; i++) {
+    indices.push(0, 1 + i, 2 + i); // eye -> mid ring
+    const mid = 1 + i, rim = 1 + ringCount + i;
+    indices.push(mid, rim, rim + 1, mid, rim + 1, mid + 1); // mid -> rim
+  }
   geometry.setIndex(indices);
   const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({
-    color, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide }));
+    transparent: true, depthWrite: false, side: THREE.DoubleSide, vertexColors: true }));
   mesh.renderOrder = 3;
   mesh.frustumCulled = false;
   mesh.userData.segments = segments;
@@ -228,24 +257,60 @@ export function makeVisionCone(THREE, color, opacity) {
   edge.frustumCulled = false;
   mesh.add(edge);
   mesh.userData.edge = edge;
+  setConeTint(THREE, mesh, color, opacity);
   return mesh;
+}
+
+// Recolour the gradient for a state change. Alpha falls off toward the rim;
+// the outline takes the saturated state colour so the boundary stays crisp.
+export function setConeTint(THREE, mesh, hex, strength = 1) {
+  const segments = mesh.userData.segments;
+  const ringCount = segments + 1;
+  const tint = new THREE.Color(hex);
+  const colors = mesh.geometry.attributes.color.array;
+  const paint = (vertex, alpha, lighten) => {
+    colors[vertex * 4] = Math.min(1, tint.r + lighten);
+    colors[vertex * 4 + 1] = Math.min(1, tint.g + lighten);
+    colors[vertex * 4 + 2] = Math.min(1, tint.b + lighten * 0.7);
+    colors[vertex * 4 + 3] = alpha * strength;
+  };
+  paint(0, 0.96, 0.06);
+  for (let i = 0; i < ringCount; i++) paint(1 + i, 0.74, 0.02);
+  for (let i = 0; i < ringCount; i++) paint(1 + ringCount + i, 0.40, 0);
+  mesh.geometry.attributes.color.needsUpdate = true;
+  mesh.userData.edge.material.color.setHex(hex);
+  mesh.userData.edge.material.opacity = 0.55 + 0.45 * Math.min(1, strength);
 }
 
 export function updateVisionCone(mesh, ox, oz, angle, range, halfAngle, rayHit) {
   const segments = mesh.userData.segments;
+  const ringCount = segments + 1;
   const pos = mesh.geometry.attributes.position.array;
   pos[0] = ox; pos[1] = 0.07; pos[2] = oz;
+  const rimLengths = [];
   for (let i = 0; i <= segments; i++) {
     const a = angle - halfAngle + (i / segments) * halfAngle * 2;
     const hit = rayHit(ox, oz, a, range);
     const len = Math.min(range, hit === Infinity ? range : hit + 0.12);
-    pos[(i + 1) * 3] = ox + Math.cos(a) * len;
-    pos[(i + 1) * 3 + 1] = 0.07;
-    pos[(i + 1) * 3 + 2] = oz + Math.sin(a) * len;
+    rimLengths.push(len);
+    const midLen = len * 0.45;
+    const mid = 1 + i, rim = 1 + ringCount + i;
+    pos[mid * 3] = ox + Math.cos(a) * midLen;
+    pos[mid * 3 + 1] = 0.07;
+    pos[mid * 3 + 2] = oz + Math.sin(a) * midLen;
+    pos[rim * 3] = ox + Math.cos(a) * len;
+    pos[rim * 3 + 1] = 0.07;
+    pos[rim * 3 + 2] = oz + Math.sin(a) * len;
   }
   mesh.geometry.attributes.position.needsUpdate = true;
   const edgePos = mesh.userData.edge.geometry.attributes.position.array;
-  edgePos.set(pos.subarray(0, (segments + 2) * 3));
+  edgePos[0] = ox; edgePos[1] = 0.08; edgePos[2] = oz;
+  for (let i = 0; i <= segments; i++) {
+    const a = angle - halfAngle + (i / segments) * halfAngle * 2;
+    edgePos[(i + 1) * 3] = ox + Math.cos(a) * rimLengths[i];
+    edgePos[(i + 1) * 3 + 1] = 0.08;
+    edgePos[(i + 1) * 3 + 2] = oz + Math.sin(a) * rimLengths[i];
+  }
   edgePos[(segments + 2) * 3] = ox;
   edgePos[(segments + 2) * 3 + 1] = 0.08;
   edgePos[(segments + 2) * 3 + 2] = oz;
@@ -298,6 +363,30 @@ export function makeBellLure(THREE) {
   group.add(glow);
   group.add(contactShadow(THREE, 0.42));
   return group;
+}
+
+// Golden sparkle burst for the Exit Boat celebration: a Points cloud whose
+// velocities the main loop integrates, fading as the sparks fall.
+export function makeSparkleBurst(THREE, count = 90) {
+  const positions = new Float32Array(count * 3);
+  const velocities = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const speed = 0.8 + Math.random() * 2.4;
+    velocities[i * 3] = Math.cos(a) * speed;
+    velocities[i * 3 + 1] = 2.4 + Math.random() * 2.8;
+    velocities[i * 3 + 2] = Math.sin(a) * speed;
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  const points = new THREE.Points(geometry, new THREE.PointsMaterial({
+    color: 0xffd97a, size: 0.17, transparent: true, opacity: 1,
+    depthWrite: false, blending: THREE.AdditiveBlending }));
+  points.renderOrder = 9;
+  points.frustumCulled = false;
+  points.userData.velocities = velocities;
+  points.userData.count = count;
+  return points;
 }
 
 // ---- pier dressing ---------------------------------------------------------
@@ -532,7 +621,10 @@ function makeBackdrop(THREE, pierIndex) {
 export function buildPier(THREE, level, pierIndex) {
   const group = new THREE.Group();
   const cover = [];
-  const animated = { gulls: [], fogBanks: [], waterStreaks: [], lampGlows: [], flags: [], foghornHeads: [] };
+  const animated = {
+    gulls: [], fogBanks: [], waterStreaks: [], lampGlows: [], flags: [],
+    foghornHeads: [], foamRings: [], motes: null, exitBeam: null,
+  };
 
   // Water with drifting light streaks.
   const water = add(group, new THREE.Mesh(new THREE.PlaneGeometry(90, 60), mat(THREE, 0x14657e, 0.35, 0.1)), 0, -0.62, 0, false, true);
@@ -651,13 +743,55 @@ export function buildPier(THREE, level, pierIndex) {
     }
   });
 
-  // Lamp posts along both edges.
+  // Lamp posts along both edges, each spilling a warm pool onto the planks
+  // so the lighting reads on the deck itself, not just in the glow sprite.
+  const poolMat = new THREE.MeshBasicMaterial({
+    color: 0xffc95e, transparent: true, opacity: 0.16, depthWrite: false });
   for (const [x, z] of [[-9.5, -5.9], [-3, -5.9], [3.5, -5.9], [9.5, -5.9], [-9.8, 6.0], [9.8, 6.0]]) {
     const lamp = makeLampPost(THREE);
     lamp.position.set(x, 0, z);
     group.add(lamp);
     animated.lampGlows.push(lamp.userData.glow);
+    const pool = new THREE.Mesh(new THREE.CircleGeometry(1.9, 30), poolMat);
+    pool.rotation.x = -Math.PI / 2;
+    pool.position.set(x, 0.055, z);
+    pool.renderOrder = 2;
+    group.add(pool);
   }
+
+  // Foam collars breathing against the pilings at the waterline.
+  const foamMat = new THREE.MeshBasicMaterial({
+    color: 0xdff6ff, transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide });
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 9; i++) {
+      const foam = new THREE.Mesh(new THREE.RingGeometry(0.30, 0.46, 22), foamMat.clone());
+      foam.rotation.x = -Math.PI / 2;
+      foam.position.set(-10.8 + i * 2.7, -0.50, side * 7.05);
+      foam.renderOrder = 2;
+      group.add(foam);
+      animated.foamRings.push({ mesh: foam, phase: i * 0.9 + (side > 0 ? 2.2 : 0) });
+    }
+  }
+
+  // Drifting harbour motes — tiny lit specks the fog carries across the deck.
+  const moteCount = 70;
+  const moteBase = new Float32Array(moteCount * 3);
+  const motePos = new Float32Array(moteCount * 3);
+  for (let i = 0; i < moteCount; i++) {
+    moteBase[i * 3] = -12 + rand() * 24;
+    moteBase[i * 3 + 1] = 0.5 + rand() * 2.6;
+    moteBase[i * 3 + 2] = -7.5 + rand() * 15;
+  }
+  motePos.set(moteBase);
+  const moteGeo = new THREE.BufferGeometry();
+  moteGeo.setAttribute('position', new THREE.BufferAttribute(motePos, 3));
+  const motes = new THREE.Points(moteGeo, new THREE.PointsMaterial({
+    color: 0xffe9a8, size: 0.09, transparent: true, opacity: 0.65,
+    depthWrite: false, blending: THREE.AdditiveBlending }));
+  motes.renderOrder = 7;
+  motes.frustumCulled = false;
+  group.add(motes);
+  animated.motes = { points: motes, base: moteBase, count: moteCount };
 
   // Foghorn posts (the sweeping lantern-cameras).
   for (const [x, z] of level.foghorns) {
@@ -688,6 +822,16 @@ export function buildPier(THREE, level, pierIndex) {
   exitRing.position.set(10.15, 0.08, level.exitZ);
   exitRing.renderOrder = 4;
   group.add(exitRing);
+  // A soft green beacon column over the boarding ring: the goal reads from
+  // anywhere on the pier without a UI arrow.
+  const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.95, 4.6, 20, 1, true),
+    new THREE.MeshBasicMaterial({
+      color: 0x2ee66b, transparent: true, opacity: 0.13, depthWrite: false,
+      side: THREE.DoubleSide, blending: THREE.AdditiveBlending }));
+  beam.position.set(10.15, 2.3, level.exitZ);
+  beam.renderOrder = 5;
+  group.add(beam);
+  animated.exitBeam = beam;
   const gangplank = add(group, box(THREE, 2.2, 0.12, 0.95, mat(THREE, 0xa9743f, 0.9)), 11.5, 0.18, level.exitZ);
   gangplank.rotation.z = -0.10;
 
