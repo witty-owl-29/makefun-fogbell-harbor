@@ -24,7 +24,7 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.14;
+renderer.toneMappingExposure = 1.20;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 
 const scene = new THREE.Scene();
@@ -45,19 +45,26 @@ const camera = new THREE.PerspectiveCamera(40, 16 / 9, 0.1, 160);
 camera.position.set(0, 17.8, 15.9);
 camera.lookAt(0, 0, -0.5);
 
-scene.add(new THREE.HemisphereLight(0xa8cfe2, 0x241a10, 0.82));
-const moonlight = new THREE.DirectionalLight(0xfff1d6, 2.0);
+scene.add(new THREE.HemisphereLight(0xa8cfe2, 0x2a1c10, 0.78));
+const moonlight = new THREE.DirectionalLight(0xfff1d6, 2.15);
 moonlight.position.set(-9, 17, 8);
 moonlight.castShadow = true;
 moonlight.shadow.mapSize.set(1536, 1536);
-moonlight.shadow.camera.left = -16; moonlight.shadow.camera.right = 16;
-moonlight.shadow.camera.top = 13; moonlight.shadow.camera.bottom = -13;
-moonlight.shadow.camera.far = 48;
-moonlight.shadow.bias = -0.0004;
+moonlight.shadow.camera.left = -17; moonlight.shadow.camera.right = 17;
+moonlight.shadow.camera.top = 14; moonlight.shadow.camera.bottom = -14;
+moonlight.shadow.camera.far = 52;
+moonlight.shadow.bias = -0.0003;
+moonlight.shadow.normalBias = 0.03;
+moonlight.shadow.radius = 4;
 scene.add(moonlight);
-const fill = new THREE.DirectionalLight(0x9fd4ee, 0.5);
+const fill = new THREE.DirectionalLight(0x9fd4ee, 0.42);
 fill.position.set(10, 9, 12);
 scene.add(fill);
+// Cool rim from behind the quay: separates red coats and palm crowns from
+// the fog backdrop without lifting the dark deck.
+const rim = new THREE.DirectionalLight(0x7fd8e8, 0.85);
+rim.position.set(4, 7, -18);
+scene.add(rim);
 
 const state = {
   pierIndex: 0,
@@ -453,18 +460,62 @@ function readMoveInput() {
 
 // ---- simulation ------------------------------------------------------------
 
-function animateFigure(mesh, cycle, moving, crouch, dt) {
+// One animator for every figure, driven by state rather than decoration:
+// pace scales stride and lean, crouch folds the body low with arms trailing,
+// a seeing warden hops and points, a caught smuggler throws both arms up and
+// staggers. Idle is breath and weight shift, never a statue.
+function animateFigure(mesh, cycle, moving, crouch, dt, opts = {}) {
   const u = mesh.userData;
-  const swing = moving ? Math.sin(cycle) * 0.62 : 0;
-  u.armL.rotation.z = swing;
-  u.armR.rotation.z = -swing;
-  u.legL.rotation.z = -swing * 0.9;
-  u.legR.rotation.z = swing * 0.9;
-  const bob = moving ? Math.abs(Math.sin(cycle)) * 0.07 : Math.sin(performance.now() * 0.002) * 0.015;
+  const now = performance.now() * 0.001;
+  const pace = opts.pace ?? 1; // 0 creep .. 1 walk .. 1.6 hurry
+  const stride = moving ? (0.38 + 0.30 * Math.min(1.4, pace)) : 0;
+  const swing = Math.sin(cycle) * stride;
+  const armSwing = crouch ? swing * 0.45 : swing * (0.85 + 0.25 * Math.min(1.4, pace));
+  u.armL.rotation.z = armSwing;
+  u.armR.rotation.z = -armSwing;
+  u.armL.rotation.x = 0.10 + Math.cos(cycle) * (moving ? 0.08 : 0.02);
+  u.armR.rotation.x = -0.10 - Math.cos(cycle) * (moving ? 0.08 : 0.02);
+  u.legL.rotation.z = -swing * (crouch ? 0.65 : 0.95);
+  u.legR.rotation.z = swing * (crouch ? 0.65 : 0.95);
+  const bob = moving
+    ? Math.abs(Math.sin(cycle)) * (crouch ? 0.035 : 0.055 + 0.03 * Math.min(1.4, pace))
+    : Math.sin(now * 1.9 + (opts.phase || 0)) * 0.018;
   u.body.position.y = bob;
-  const targetScaleY = crouch ? 0.76 : 1;
+  u.body.rotation.x = moving ? Math.sin(cycle) * 0.045 : Math.sin(now * 1.3 + (opts.phase || 0)) * 0.02;
+  const targetScaleY = crouch ? 0.74 : 1;
   u.body.scale.y += (targetScaleY - u.body.scale.y) * Math.min(1, dt * 10);
-  u.body.rotation.z = crouch ? -0.22 : (moving ? -0.06 : 0);
+  const breathe = 1 + Math.sin(now * 1.9 + (opts.phase || 0)) * (moving ? 0.004 : 0.012);
+  u.body.scale.x = breathe;
+  u.body.scale.z = breathe;
+  u.body.rotation.z = crouch ? -0.30 : (moving ? -0.05 - 0.07 * Math.min(1.4, pace) : 0);
+  if (u.head) {
+    u.head.rotation.y = opts.scan ? Math.sin(now * 2.4 + (opts.phase || 0)) * 0.55 : Math.sin(now * 0.9 + (opts.phase || 0)) * 0.08;
+    u.head.rotation.z = crouch ? 0.18 : (moving ? -0.04 : 0);
+  }
+  if (u.scarfTail) {
+    u.scarfTail.rotation.z = 0.30 + Math.sin(cycle * 0.5 + now * 2) * (moving ? 0.22 + 0.18 * pace : 0.06);
+    u.scarfTail.rotation.y = Math.sin(now * 2.6) * (moving ? 0.25 : 0.08);
+  }
+  if (u.satchel) u.satchel.rotation.z = 0.12 + Math.sin(cycle) * (moving ? 0.10 : 0.02);
+  if (opts.alert) {
+    // Seeing you: hop, lean in, staff arm raised — reaction before the meter.
+    const hop = Math.abs(Math.sin(now * 9 + (opts.phase || 0)));
+    u.body.position.y += hop * 0.10;
+    u.body.rotation.z = -0.20;
+    u.armR.rotation.z = -2.15 + Math.sin(now * 14) * 0.22;
+    u.armL.rotation.z = 0.55;
+    if (u.head) u.head.rotation.y = 0;
+  }
+  if (opts.caught) {
+    // Caught: arms thrown up, stagger back, lantern arm flailing.
+    const t = opts.caught;
+    u.armL.rotation.z = 2.55 + Math.sin(now * 16) * 0.30;
+    u.armR.rotation.z = -2.75 + Math.cos(now * 15) * 0.30;
+    u.body.rotation.z = 0.30 * Math.min(1, t * 3);
+    u.body.position.y += Math.abs(Math.sin(now * 10)) * 0.07;
+    u.body.scale.y = 1.04;
+    if (u.head) u.head.rotation.z = -0.28;
+  }
 }
 
 function emitNoise(x, z, radius, detectionBump) {
@@ -521,12 +572,16 @@ function updatePlayer(dt) {
     const speed = (p.crouch ? TUNING.crouchSpeed : TUNING.playerSpeed) * input.speedScale;
     moveWithCollision(p, input.dx * speed * dt, input.dz * speed * dt, 0.42, state.cover, DECK);
     p.angle = angleLerp(p.angle, Math.atan2(input.dz, input.dx), dt * 14);
-    state.walkCycle += dt * (p.crouch ? 7 : 11);
+    p.pace = input.speedScale * (p.crouch ? 0.55 : 1.25);
+    state.walkCycle += dt * (p.crouch ? 7.5 : 8 + 5 * input.speedScale);
   }
   p.surface = surfaceAt(state.level, p.x, p.z);
   p.mesh.position.set(p.x, 0, p.z);
   p.mesh.rotation.y = -p.angle;
-  animateFigure(p.mesh, state.walkCycle, p.moving, p.crouch, dt);
+  animateFigure(p.mesh, state.walkCycle, p.moving, p.crouch, dt, {
+    pace: p.pace || 1,
+    caught: state.caughtT > 0 ? 1.25 - state.caughtT : 0,
+  });
   // Ease the glow toward its target so dimming reads as a physical shutter,
   // then drive light, sprite and deck spill from the same single number.
   state.glow += (glowTarget() - state.glow) * Math.min(1, dt * 5);
@@ -627,7 +682,12 @@ function updateWardens(dt, time) {
     }
     w.mesh.position.set(w.x, 0, w.z);
     w.mesh.rotation.y = -w.angle;
-    animateFigure(w.mesh, time * 8 + w.phase * 3, moving, false, dt);
+    animateFigure(w.mesh, time * (w.investigate ? 10.5 : 8) + w.phase * 3, moving, false, dt, {
+      pace: w.investigate ? 1.35 : 0.9,
+      phase: w.phase,
+      alert: w.seeing,
+      scan: Boolean(w.investigate) || w.pauseT > 0,
+    });
     w.mesh.userData.alert.visible = w.seeing;
     w.mesh.userData.query.visible = !w.seeing && Boolean(w.investigate);
     if (w.seeing) {
@@ -898,6 +958,58 @@ function updateEffects(dt, time) {
     const breathe = 1 + Math.sin(time * 1.6 + foam.phase) * 0.22;
     foam.mesh.scale.set(breathe, breathe, 1);
     foam.mesh.material.opacity = 0.34 + Math.sin(time * 1.6 + foam.phase) * 0.16;
+  }
+  // Living water surface: two crossing swells, stronger in a tide surge.
+  if (animated.water) {
+    const pos = animated.water.mesh.geometry.attributes.position.array;
+    const base = animated.water.base;
+    const amp = state.tideActive ? 0.16 : 0.09;
+    for (let i = 0; i < pos.length; i += 3) {
+      const bx = base[i], by = base[i + 1];
+      pos[i + 2] = Math.sin(bx * 0.42 + time * 1.25) * amp
+        + Math.cos(by * 0.55 - time * 0.9) * amp * 0.7
+        + Math.sin((bx + by) * 0.18 + time * 0.6) * amp * 0.5;
+    }
+    animated.water.mesh.geometry.attributes.position.needsUpdate = true;
+    // Normals stay flat on purpose: reflections and foam sell the surface,
+    // and skipping the recompute keeps weak GPUs at full frame rate.
+  }
+  for (const refl of animated.reflections || []) {
+    refl.mesh.material.opacity = 0.13 + Math.abs(Math.sin(time * 1.7 + refl.phase)) * 0.13;
+    refl.mesh.scale.x = 1 + Math.sin(time * 2.3 + refl.phase) * 0.35;
+  }
+  for (const foam of animated.foamEdge || []) {
+    const lap = Math.sin(time * 1.35 + foam.phase);
+    foam.mesh.material.opacity = 0.20 + Math.max(0, lap) * 0.30;
+    foam.mesh.position.z = foam.baseZ + lap * 0.16 * Math.sign(foam.baseZ);
+    const s = 1 + lap * 0.18;
+    foam.mesh.scale.set(1.7 * s, 0.62 * s, 1);
+  }
+  // Torch flames flicker and lean when the fog gust rolls through.
+  (animated.torches || []).forEach((torch, i) => {
+    const u = torch.userData;
+    const flick = Math.sin(time * 11 + i * 2.7) * 0.5 + Math.sin(time * 17.3 + i) * 0.5;
+    u.flame.scale.set(1 + flick * 0.10, 1 + flick * 0.16, 1 + flick * 0.10);
+    u.flame.rotation.z = (state.gustActive ? 0.42 : 0.08) + flick * 0.07;
+    u.flame.rotation.x = Math.sin(time * 9 + i * 3.1) * 0.06;
+    const gs = 2.6 + flick * 0.35;
+    u.glow.scale.set(gs, gs, 1);
+    u.glow.material.opacity = 0.82 + flick * 0.14;
+    if (u.light) u.light.intensity = 10.5 + flick * 2.6;
+  });
+  // Palm crowns sway; the gust bends them harder.
+  (animated.palms || []).forEach((palm, i) => {
+    const crown = palm.userData.crown;
+    if (!crown) return;
+    const sway = state.gustActive ? 0.16 : 0.055;
+    crown.rotation.z = Math.sin(time * 1.25 + i * 1.8) * sway;
+    crown.rotation.x = Math.cos(time * 1.05 + i * 2.3) * sway * 0.7;
+  });
+  // Fog sheets drift at their own speeds, thickening in a gust.
+  for (const layer of animated.fogLayers || []) {
+    layer.mesh.position.x = layer.baseX
+      + Math.sin(time * layer.speed * (state.gustActive ? 3.2 : 1) + layer.phase) * 2.4;
+    layer.mesh.material.opacity += ((state.gustActive ? 0.26 : 0.15) - layer.mesh.material.opacity) * Math.min(1, dt * 1.5);
   }
   if (animated.motes) {
     const pos = animated.motes.points.geometry.attributes.position.array;

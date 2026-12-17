@@ -25,6 +25,145 @@ function cyl(THREE, rTop, rBottom, h, material, seg = 18) {
   return new THREE.Mesh(new THREE.CylinderGeometry(rTop, rBottom, h, seg), material);
 }
 
+// Procedural wood grain, drawn once on a canvas and shared by every plank and
+// crate: long streaks, a few knots, no external texture files. The grain is
+// deliberately low-contrast so the dark deck stays a quiet stage.
+let sharedWoodTexture = null;
+function woodTexture(THREE) {
+  if (sharedWoodTexture) return sharedWoodTexture;
+  const canvas = document.createElement('canvas');
+  canvas.width = 256; canvas.height = 64;
+  const g = canvas.getContext('2d');
+  g.fillStyle = '#8a6a4a'; g.fillRect(0, 0, 256, 64);
+  let seed = 4242;
+  const rand = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  for (let i = 0; i < 46; i++) {
+    const y = rand() * 64;
+    g.strokeStyle = rand() > 0.5 ? 'rgba(52,34,18,0.35)' : 'rgba(214,178,128,0.28)';
+    g.lineWidth = 0.8 + rand() * 1.8;
+    g.beginPath(); g.moveTo(0, y);
+    g.bezierCurveTo(70, y + rand() * 4 - 2, 180, y + rand() * 4 - 2, 256, y + rand() * 3 - 1.5);
+    g.stroke();
+  }
+  for (let i = 0; i < 5; i++) {
+    const x = 20 + rand() * 216, y = 8 + rand() * 48;
+    g.strokeStyle = 'rgba(46,28,14,0.55)'; g.lineWidth = 1.6;
+    g.beginPath(); g.ellipse(x, y, 5 + rand() * 4, 2.6 + rand() * 2, 0, 0, Math.PI * 2); g.stroke();
+    g.fillStyle = 'rgba(40,24,12,0.6)';
+    g.beginPath(); g.ellipse(x, y, 1.8, 1.1, 0, 0, Math.PI * 2); g.fill();
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  sharedWoodTexture = texture;
+  return texture;
+}
+
+function woodMat(THREE, color, roughness = 0.88, repeatX = 3, repeatY = 1) {
+  const map = woodTexture(THREE).clone();
+  map.needsUpdate = true;
+  map.repeat.set(repeatX, repeatY);
+  return new THREE.MeshStandardMaterial({ color, roughness, map });
+}
+
+// A cluster of chunky harbour rocks: faceted, flattened, mossy on top.
+// Pure dressing in the water and on the quay — never on the gameplay deck.
+function makeRockCluster(THREE, scale = 1, seedStart = 7) {
+  const group = new THREE.Group();
+  let seed = seedStart * 7919 + 13;
+  const rand = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const stoneTones = [0x4a5a63, 0x3d4d57, 0x57666e, 0x44525c];
+  const count = 3;
+  for (let i = 0; i < count; i++) {
+    const r = (0.42 + rand() * 0.55) * scale;
+    const rock = add(group,
+      new THREE.Mesh(new THREE.DodecahedronGeometry(r, 0), mat(THREE, stoneTones[i % 4], 0.96)),
+      (rand() - 0.5) * 1.5 * scale, r * 0.32, (rand() - 0.5) * 1.1 * scale, false, false);
+    rock.scale.set(1 + rand() * 0.5, 0.55 + rand() * 0.3, 0.85 + rand() * 0.4);
+    rock.rotation.set(rand() * 0.6, rand() * Math.PI, rand() * 0.4);
+    if (i === 0) {
+      const moss = add(group, ball(THREE, r * 0.62, mat(THREE, 0x2e5d4c, 1), 12, 8),
+        rock.position.x, r * 0.72, rock.position.z, false, false);
+      moss.scale.set(1.15, 0.30, 0.95);
+    }
+  }
+  return group;
+}
+
+// Stylised tropical palm: a leaning segmented trunk and a crown of drooping
+// fronds. Deep teal-green, never the player's bright green, so the smuggler
+// and the exit keep their colour. The crown sways in the main loop.
+function makePalm(THREE, height = 3.4, lean = 0.35) {
+  const group = new THREE.Group();
+  const trunkMat = woodMat(THREE, 0x7a5c3e, 0.95, 1, 3);
+  const segments = 4;
+  let x = 0, y = 0;
+  for (let i = 0; i < segments; i++) {
+    const segH = height / segments;
+    const seg = add(group, cyl(THREE, 0.13 - i * 0.014, 0.16 - i * 0.014, segH + 0.06, trunkMat, 10),
+      x, y + segH / 2, 0, false, false);
+    seg.rotation.z = -lean * (0.35 + i * 0.20);
+    x += Math.sin(lean * (0.35 + i * 0.20)) * segH;
+    y += Math.cos(lean * (0.35 + i * 0.20)) * segH;
+  }
+  const crown = new THREE.Group();
+  crown.position.set(x, y + 0.08, 0);
+  const frondMat = mat(THREE, 0x1e6b52, 0.92);
+  const frondMat2 = mat(THREE, 0x2a7d5e, 0.92);
+  for (let i = 0; i < 7; i++) {
+    const holder = new THREE.Group();
+    holder.rotation.y = (i / 7) * Math.PI * 2 + (i % 2) * 0.22;
+    const frond = add(holder, ball(THREE, 1, i % 2 ? frondMat : frondMat2, 12, 8), 1.05, 0.02, 0, false, false);
+    frond.scale.set(1.30, 0.07, 0.30);
+    frond.rotation.z = -0.52 - (i % 3) * 0.10;
+    crown.add(holder);
+  }
+  for (let i = 0; i < 3; i++) {
+    add(crown, ball(THREE, 0.15, mat(THREE, 0x6b4a26, 0.9), 10, 8),
+      Math.cos(i * 2.2) * 0.20, -0.14, Math.sin(i * 2.2) * 0.20, false, false);
+  }
+  group.add(crown);
+  group.userData.crown = crown;
+  return group;
+}
+
+// A harbour torch: iron basket, layered flame cones and (for the two nearest
+// the action) a real flickering point light. Flames lean with the fog gust.
+function makeTorch(THREE, withLight = false) {
+  const group = new THREE.Group();
+  const iron = mat(THREE, 0x2c3438, 0.5, 0.65);
+  add(group, cyl(THREE, 0.06, 0.09, 1.9, woodMat(THREE, 0x5f422a, 0.9, 1, 2), 10), 0, 0.95, 0);
+  add(group, cyl(THREE, 0.30, 0.16, 0.30, iron, 12), 0, 2.02, 0);
+  add(group, new THREE.Mesh(new THREE.TorusGeometry(0.27, 0.035, 8, 16), iron), 0, 2.18, 0).rotation.x = Math.PI / 2;
+  const flame = new THREE.Group();
+  flame.position.y = 2.18;
+  const outer = add(flame, new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.78, 14),
+    new THREE.MeshBasicMaterial({ color: 0xff7a1e, transparent: true, opacity: 0.88 })), 0, 0.34, 0, false, false);
+  outer.renderOrder = 8;
+  const inner = add(flame, new THREE.Mesh(new THREE.ConeGeometry(0.13, 0.52, 12),
+    new THREE.MeshBasicMaterial({ color: 0xffd97a, transparent: true, opacity: 0.95 })), 0, 0.28, 0, false, false);
+  inner.renderOrder = 8;
+  group.add(flame);
+  const glow = glowSprite(THREE, 0xffa64d, 2.6);
+  glow.position.y = 2.35;
+  group.add(glow);
+  let light = null;
+  if (withLight) {
+    light = new THREE.PointLight(0xff9a3d, 11, 9.5, 1.9);
+    light.position.y = 2.5;
+    group.add(light);
+  }
+  const pool = new THREE.Mesh(new THREE.CircleGeometry(2.0, 30),
+    new THREE.MeshBasicMaterial({ color: 0xffa64d, transparent: true, opacity: 0.13, depthWrite: false }));
+  pool.rotation.x = -Math.PI / 2;
+  pool.position.y = 0.055;
+  pool.renderOrder = 2;
+  group.add(pool);
+  group.userData = { flame, outer, inner, glow, light };
+  return group;
+}
+
 // A soft dark disc that grounds every character and prop on the deck.
 export function contactShadow(THREE, radius) {
   const mesh = new THREE.Mesh(
@@ -98,6 +237,18 @@ function makeFigure(THREE, coat, trim, hatColor, skin) {
   buckle.rotation.z = 0.0;
   const scarf = add(body, new THREE.Mesh(new THREE.TorusGeometry(0.21, 0.085, 12, 22), trimMat), 0, 1.30, 0);
   scarf.rotation.x = Math.PI / 2;
+  // Coat buttons and a chest strap: mid-tier detail that survives the
+  // gameplay camera without turning into noise at thumbnail size.
+  const brassMat = mat(THREE, 0xd9a84e, 0.32, 0.8);
+  for (let i = 0; i < 3; i++) {
+    add(body, ball(THREE, 0.045, brassMat, 10, 8), 0.36 - i * 0.015, 1.08 - i * 0.19, 0.10, false, false);
+    add(body, ball(THREE, 0.045, brassMat, 10, 8), 0.36 - i * 0.015, 1.08 - i * 0.19, -0.10, false, false);
+  }
+  const strap = add(body, box(THREE, 0.06, 0.86, 0.13, mat(THREE, 0x4a2f18, 0.85)), 0.33, 0.92, 0, false, false);
+  strap.rotation.x = 0.62;
+  const pouch = add(body, box(THREE, 0.20, 0.24, 0.13, mat(THREE, 0x6b4423, 0.9)), 0.10, 0.44, 0.42);
+  pouch.rotation.x = 0.1;
+  add(body, box(THREE, 0.22, 0.07, 0.15, trimMat), 0.10, 0.58, 0.42, false, false);
 
   const head = add(body, ball(THREE, 0.27, skinMat, 24, 20), 0.02, 1.56, 0);
   const nose = add(body, ball(THREE, 0.065, skinMat, 12, 10), 0.28, 1.53, 0);
@@ -107,6 +258,10 @@ function makeFigure(THREE, coat, trim, hatColor, skin) {
     eye.scale.x = 0.6;
     const cheek = add(body, ball(THREE, 0.055, mat(THREE, 0xe89a7a, 0.8), 10, 8), 0.22, 1.47, side * 0.16, false, false);
     cheek.scale.set(0.5, 0.8, 1);
+    const brow = add(body, box(THREE, 0.035, 0.035, 0.11, mat(THREE, 0x3a2818, 0.9)), 0.245, 1.70, side * 0.105, false, false);
+    brow.rotation.x = side * 0.18;
+    const ear = add(body, ball(THREE, 0.07, skinMat, 10, 8), -0.02, 1.56, side * 0.27, false, false);
+    ear.scale.set(0.7, 1, 0.45);
   }
   const hatMat = mat(THREE, hatColor, 0.85);
   const brim = add(body, cyl(THREE, 0.36, 0.38, 0.07, hatMat, 22), 0, 1.78, 0);
@@ -121,15 +276,23 @@ function makeFigure(THREE, coat, trim, hatColor, skin) {
     arm.position.set(0, 1.16, side * 0.36);
     const sleeve = add(arm, cyl(THREE, 0.105, 0.13, 0.52, coatMat, 14), 0, -0.24, side * 0.05);
     sleeve.rotation.x = side * 0.18;
-    add(arm, ball(THREE, 0.105, skinMat, 14, 12), 0, -0.52, side * 0.10);
+    const pad = add(arm, ball(THREE, 0.17, trimMat, 14, 10), 0, 0.02, side * 0.04);
+    pad.scale.set(1, 0.62, 1.15);
+    const cuff = add(arm, cyl(THREE, 0.135, 0.145, 0.11, trimMat, 14), 0, -0.44, side * 0.085);
+    cuff.rotation.x = side * 0.18;
+    add(arm, ball(THREE, 0.105, skinMat, 14, 12), 0, -0.56, side * 0.10);
+    add(arm, ball(THREE, 0.045, skinMat, 8, 8), 0.07, -0.60, side * 0.05, false, false);
     body.add(arm);
     limbs[side < 0 ? 'armL' : 'armR'] = arm;
 
     const leg = new THREE.Group();
     leg.position.set(0, 0.46, side * 0.16);
     add(leg, cyl(THREE, 0.11, 0.13, 0.40, mat(THREE, 0x33302e, 0.95), 14), 0, -0.18, 0);
+    add(leg, cyl(THREE, 0.145, 0.155, 0.10, mat(THREE, 0x4a2f18, 0.85), 14), 0, -0.34, 0);
     const boot = add(leg, box(THREE, 0.30, 0.11, 0.17, mat(THREE, 0x241610, 0.75)), 0.07, -0.41, 0);
     boot.geometry.translate(0, 0, 0);
+    const toe = add(leg, ball(THREE, 0.085, mat(THREE, 0x2e1c10, 0.7), 12, 10), 0.22, -0.42, 0);
+    toe.scale.set(1.25, 0.62, 0.95);
     body.add(leg);
     limbs[side < 0 ? 'legL' : 'legR'] = leg;
   }
@@ -164,6 +327,16 @@ export function makeSmuggler(THREE) {
   const hood = add(root.userData.body,
     new THREE.Mesh(new THREE.ConeGeometry(0.30, 0.62, 20), mat(THREE, 0x146b4a, 0.92)), -0.10, 2.02, 0);
   hood.rotation.z = 0.38;
+  // Smuggler's satchel on the back hip and a scarf tail the loop flutters —
+  // secondary motion that sells speed without touching the silhouette.
+  const satchel = add(root.userData.body, box(THREE, 0.34, 0.40, 0.16, mat(THREE, 0x8a5a34, 0.9)), -0.34, 0.72, 0.18);
+  satchel.rotation.z = 0.12;
+  add(root.userData.body, box(THREE, 0.36, 0.10, 0.18, mat(THREE, 0x5a3a20, 0.9)), -0.35, 0.94, 0.18, false, false);
+  add(root.userData.body, ball(THREE, 0.05, mat(THREE, 0xd9a84e, 0.32, 0.8), 10, 8), -0.52, 0.86, 0.18, false, false);
+  const scarfTail = add(root.userData.body, box(THREE, 0.34, 0.06, 0.15, mat(THREE, 0xffffff, 0.92)), -0.34, 1.22, -0.10, false, false);
+  scarfTail.rotation.z = 0.30;
+  root.userData.scarfTail = scarfTail;
+  root.userData.satchel = satchel;
   // The lit lantern, held out front: brass cage, warm glass, real point light.
   const lantern = new THREE.Group();
   lantern.position.set(0.55, 0.72, -0.36);
@@ -214,8 +387,21 @@ export function makeSmuggler(THREE) {
 }
 
 export function makeWarden(THREE) {
-  const root = makeFigure(THREE, 0xc22e2e, 0x2b1c10, 0x7d1a1a, 0xf2c49b);
+  const root = makeFigure(THREE, 0xc22e2e, 0xd9a84e, 0x7d1a1a, 0xf2c49b);
   root.scale.setScalar(1.07);
+  // Chunky harbour-warden beard and moustache: the reference pirates' mass,
+  // kept in the warden's own red-and-brass identity.
+  const beardMat = mat(THREE, 0x4a3421, 0.98);
+  const beard = add(root.userData.body, ball(THREE, 0.24, beardMat, 18, 14), 0.13, 1.36, 0);
+  beard.scale.set(0.82, 1.05, 0.92);
+  const beardTip = add(root.userData.body, new THREE.Mesh(new THREE.ConeGeometry(0.17, 0.34, 14), beardMat), 0.16, 1.12, 0);
+  beardTip.rotation.x = Math.PI;
+  beardTip.scale.z = 0.85;
+  for (const side of [-1, 1]) {
+    const mo = add(root.userData.body, ball(THREE, 0.09, beardMat, 12, 10), 0.27, 1.47, side * 0.10, false, false);
+    mo.scale.set(0.7, 0.45, 1.15);
+    mo.rotation.x = side * 0.35;
+  }
   // Brass fog-bell staff: wardens ring it when they spot you.
   const staff = new THREE.Group();
   staff.position.set(0.30, 0.95, 0.42);
@@ -432,7 +618,7 @@ export function makeSparkleBurst(THREE, count = 90) {
 
 function makeCrate(THREE, w, d, stack, tone) {
   const group = new THREE.Group();
-  const wood = mat(THREE, tone, 0.9);
+  const wood = woodMat(THREE, tone, 0.9, 2, 1);
   const dark = mat(THREE, 0x6b4423, 0.92);
   for (let level = 0; level < stack; level++) {
     const s = 1 - level * 0.13;
@@ -611,24 +797,68 @@ function makeExitBoat(THREE) {
 
 function makeBackdrop(THREE, pierIndex) {
   const group = new THREE.Group();
-  const silhouette = mat(THREE, 0x1d4a5e, 1);
+  const palms = [];
+  const torches = [];
+  const silhouette = mat(THREE, 0x27586e, 1);
   const roofMat = mat(THREE, 0x14384a, 1);
-  // Harbor houses along the far shore (north), windows lit.
-  const windowMat = new THREE.MeshStandardMaterial({ color: 0xffd97a, emissive: 0xffb84d, emissiveIntensity: 1.6 });
+  const wallTones = [0x2c5f74, 0x35687c, 0x244f63, 0x3d6b74];
+  const roofTones = [0x8a4632, 0x9a5138, 0x7c3e2e, 0x2c5f74];
+  // Stone quay the far shore stands on, with a lower timber walk in front:
+  // two height tiers before the houses even start.
+  add(group, box(THREE, 46, 1.1, 4.6, mat(THREE, 0x3d4d57, 0.98)), 0, -0.55, -16.2, false, false);
+  add(group, box(THREE, 46, 0.34, 1.7, woodMat(THREE, 0x4a3421, 0.92, 14, 1)), 0, -0.28, -13.4, false, false);
+  for (let i = 0; i < 15; i++) {
+    add(group, cyl(THREE, 0.13, 0.16, 1.5, mat(THREE, 0x33241a, 0.95), 8), -21 + i * 3, -0.85, -12.7, false, false);
+  }
+  // Harbor houses along the far shore (north): varied heights, terracotta
+  // roofs, lit windows, chimneys — the tropical diorama, muted for night.
+  const windowMat = new THREE.MeshStandardMaterial({ color: 0xffd97a, emissive: 0xffb84d, emissiveIntensity: 1.7 });
   for (let i = 0; i < 9; i++) {
     const x = -19 + i * 4.6 + ((i * 37 + pierIndex * 11) % 3) * 0.5;
-    const h = 1.1 + ((i * 53 + pierIndex * 7) % 4) * 0.32;
-    add(group, box(THREE, 3.4, h + 1.2, 2.6, silhouette), x, (h + 1.2) / 2 - 0.4, -16.4, false, false);
-    const roof = add(group, new THREE.Mesh(new THREE.ConeGeometry(2.7, 1.3, 4), roofMat), x, h + 1.35, -16.4, false, false);
+    const h = 1.6 + ((i * 53 + pierIndex * 7) % 5) * 0.55;
+    const w = 3.1 + ((i * 29 + pierIndex) % 3) * 0.45;
+    add(group, box(THREE, w, h + 1.2, 2.7, mat(THREE, wallTones[i % 4], 1)), x, (h + 1.2) / 2 - 0.1, -16.4, false, false);
+    add(group, box(THREE, w * 0.72, h * 0.55, 2.2, mat(THREE, wallTones[(i + 2) % 4], 1)),
+      x + (i % 2 ? 0.5 : -0.5), h + 0.85, -16.7, false, false);
+    const roof = add(group, new THREE.Mesh(new THREE.ConeGeometry(w * 0.78, 1.35, 4),
+      mat(THREE, roofTones[i % 4], 0.95)), x, h + 1.75, -16.4, false, false);
     roof.rotation.y = Math.PI / 4; roof.scale.z = 0.72;
-    for (let w = 0; w < 3; w++) {
-      add(group, box(THREE, 0.42, 0.55, 0.06, windowMat),
-        x - 1 + w, 0.45 + ((i + w) % 3) * 0.55, -15.05, false, false);
+    const roof2 = add(group, new THREE.Mesh(new THREE.ConeGeometry(w * 0.55, 1.0, 4),
+      mat(THREE, roofTones[(i + 1) % 4], 0.95)), x + (i % 2 ? 0.5 : -0.5), h + 1.85, -16.7, false, false);
+    roof2.rotation.y = Math.PI / 4; roof2.scale.z = 0.72;
+    add(group, box(THREE, 0.42, 0.9, 0.42, mat(THREE, 0x5a4a42, 1)), x + w * 0.28, h + 2.0, -16.8, false, false);
+    for (let win = 0; win < 4; win++) {
+      if ((i + win) % 4 === 3) continue;
+      add(group, box(THREE, 0.40, 0.54, 0.06, windowMat),
+        x - w / 2 + 0.65 + win * (w - 1.3) / 3, 0.55 + ((i + win) % 3) * 0.72, -15.02, false, false);
     }
+    add(group, box(THREE, 0.62, 1.05, 0.07, mat(THREE, 0x33241a, 0.95)), x, 0.42, -15.02, false, false);
+  }
+  // Palms and torches along the quay walk, rocks at the waterline.
+  for (const [x, z, h, lean] of [[-16.5, -13.6, 3.8, 0.4], [-8.5, -13.2, 3.1, -0.3], [-1, -13.7, 4.1, 0.32],
+    [6.5, -13.3, 3.3, -0.38], [13.5, -13.6, 3.9, 0.28], [19.5, -13.4, 3.0, -0.3]]) {
+    const palm = makePalm(THREE, h, lean);
+    palm.position.set(x, -0.1, z);
+    palm.rotation.y = x * 0.7;
+    group.add(palm);
+    palms.push(palm);
+  }
+  for (const x of [-13, -4.5, 3, 10.5, 17]) {
+    const torch = makeTorch(THREE, false);
+    torch.position.set(x, -0.1, -12.9);
+    torch.scale.setScalar(0.92);
+    group.add(torch);
+    torches.push(torch);
+  }
+  for (const [x, z, s] of [[-14, -11.6, 1.15], [-5, -11.9, 0.85], [4, -11.7, 1.0], [12, -11.8, 0.8], [20, -11.5, 1.2]]) {
+    const rocks = makeRockCluster(THREE, s, Math.round(x) + 30);
+    rocks.position.set(x, -0.55, z);
+    group.add(rocks);
   }
   // Lighthouse on the east point.
   const tower = new THREE.Group();
-  tower.position.set(16.8, 0, -11.5);
+  tower.position.set(17.6, 0, -14.2);
+  tower.scale.setScalar(0.92);
   for (let i = 0; i < 4; i++) {
     add(tower, cyl(THREE, 0.85 - i * 0.11, 0.95 - i * 0.11, 1.5,
       mat(THREE, i % 2 ? 0xf3ead2 : 0xc22e2e, 0.85), 16), 0, 0.4 + i * 1.5, 0, false, false);
@@ -659,6 +889,7 @@ function makeBackdrop(THREE, pierIndex) {
   for (let i = 0; i < 160; i++) starPos.push(-30 + rand() * 60, 6 + rand() * 14, -28 - rand() * 6);
   starGeo.setAttribute('position', new THREE.Float32BufferAttribute(starPos, 3));
   group.add(new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xdff2ff, size: 0.14, fog: false })));
+  group.userData = { palms, torches };
   return group;
 }
 
@@ -670,11 +901,29 @@ export function buildPier(THREE, level, pierIndex) {
   const animated = {
     gulls: [], fogBanks: [], waterStreaks: [], lampGlows: [], flags: [],
     foghornHeads: [], foamRings: [], motes: null, exitBeam: null,
+    palms: [], torches: [], water: null, fogLayers: [], reflections: [], foamEdge: [],
   };
 
-  // Water with drifting light streaks.
-  const water = add(group, new THREE.Mesh(new THREE.PlaneGeometry(90, 60), mat(THREE, 0x0a3a52, 0.35, 0.1)), 0, -0.62, 0, false, true);
+  // Living water: a segmented sheet the main loop ripples vertex by vertex,
+  // deep teal with a glossy finish so moon and torch light skate across it.
+  const waterGeo = new THREE.PlaneGeometry(96, 64, 40, 26);
+  const water = add(group, new THREE.Mesh(waterGeo,
+    new THREE.MeshStandardMaterial({ color: 0x0d465e, roughness: 0.16, metalness: 0.22 })), 0, -0.62, 0, false, true);
   water.rotation.x = -Math.PI / 2;
+  animated.water = { mesh: water, base: Float32Array.from(waterGeo.attributes.position.array) };
+  // Warm reflection columns under the quay torches and the lighthouse,
+  // stretched toward the camera and shimmering in the loop.
+  for (const [x, z, len, tone] of [[-13, -11.4, 3.6, 0xffa64d], [-4.5, -11.4, 3.2, 0xffa64d],
+    [3, -11.4, 3.6, 0xffa64d], [10.5, -11.4, 3.2, 0xffa64d], [17, -11.4, 3.0, 0xffa64d],
+    [16.8, -9.6, 4.6, 0xffe9a8], [-13.5, -12.5, 5.2, 0xdff2ff]]) {
+    const refl = new THREE.Mesh(new THREE.PlaneGeometry(0.55, len),
+      new THREE.MeshBasicMaterial({ color: tone, transparent: true, opacity: 0.20, depthWrite: false, blending: THREE.AdditiveBlending }));
+    refl.rotation.x = -Math.PI / 2;
+    refl.position.set(x, -0.48, z + len / 2);
+    refl.renderOrder = 2;
+    group.add(refl);
+    animated.reflections.push({ mesh: refl, phase: x * 1.3 });
+  }
   const streakMat = new THREE.MeshBasicMaterial({ color: 0x9fe4ff, transparent: true, opacity: 0.28, depthWrite: false });
   let seed = 987 + pierIndex * 331;
   const rand = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
@@ -691,15 +940,11 @@ export function buildPier(THREE, level, pierIndex) {
   // Deck planks: deep slate-brown night wood (dark-floor variant). The floor
   // sits far below every actor in value, so the green player, amber-red
   // vision cones, lantern pools and pale crates all read by contrast first.
-  const plankTones = [0x2e2119, 0x261a12, 0x37271b, 0x1f150e];
+  const plankTones = [0x4a3826, 0x3e2d1e, 0x55402c, 0x33251a];
   for (let row = 0; row < 14; row++) {
     const z = -6.5 + row * 1.0 + 0.5;
-    const plank = add(group, box(THREE, 22.8, 0.36, 0.94, mat(THREE, plankTones[(row + pierIndex) % 4], 0.82)), 0, -0.18, z, false, true);
+    const plank = add(group, box(THREE, 22.8, 0.36, 0.94, woodMat(THREE, plankTones[(row + pierIndex) % 4], 0.78, 6, 1)), 0, -0.18, z, false, true);
     plank.receiveShadow = true;
-    for (let joint = 0; joint < 4; joint++) {
-      add(group, box(THREE, 0.07, 0.02, 0.94, mat(THREE, 0x140d07, 0.95)),
-        -8.5 + joint * 5.6 + ((row * 7) % 3), 0.012, z, false, true);
-    }
   }
   // Edge beams, pilings and bollards.
   const beamMat = mat(THREE, 0x1a110a, 0.9);
@@ -714,6 +959,57 @@ export function buildPier(THREE, level, pierIndex) {
         add(group, ball(THREE, 0.19, mat(THREE, 0xd9a84e, 0.4, 0.7), 12, 10), x, 0.60, side * 6.55);
       }
     }
+  }
+
+  // Tiered side docks: a lower south jetty and a raised north walkway step
+  // the harbour down to the water in three heights. All dressing sits
+  // outside the gameplay rectangle, so lanes and cones stay clean.
+  const sideWood = woodMat(THREE, 0x4a3421, 0.9, 8, 1);
+  const sideWood2 = woodMat(THREE, 0x3c2a1c, 0.92, 8, 1);
+  for (const [cx, cz, w, d, topY, material] of [
+    [-6.5, 8.6, 11, 2.6, -0.34, sideWood], [5.5, 8.9, 9, 2.2, -0.52, sideWood2],
+    [-7, -8.7, 10, 2.4, 0.30, sideWood], [6, -8.9, 9, 2.0, 0.52, sideWood2],
+    [-13.4, 0, 2.4, 9, -0.22, sideWood2],
+  ]) {
+    add(group, box(THREE, w, 0.30, d, material), cx, topY - 0.15, cz, false, true);
+    const posts = Math.max(3, Math.floor(w / 2.4));
+    for (let i = 0; i < posts; i++) {
+      const px = cx - w / 2 + 0.5 + i * (w - 1) / Math.max(1, posts - 1);
+      for (const pz of [cz - d / 2 + 0.25, cz + d / 2 - 0.25]) {
+        add(group, cyl(THREE, 0.13, 0.16, topY + 1.15, beamMat, 8), px, (topY - 1.15) / 2, pz, false, false);
+      }
+    }
+  }
+  // Steps down to the south jetty and up to the north walkway.
+  for (let i = 0; i < 3; i++) {
+    add(group, box(THREE, 1.7, 0.16, 0.55, sideWood), -10.6, -0.10 - i * 0.13, 7.35 + i * 0.5, false, true);
+    add(group, box(THREE, 1.7, 0.16, 0.55, sideWood), 10.4, 0.10 + i * 0.15, -7.35 - i * 0.5, false, true);
+  }
+  // Rocks breaking the waterline around the pier, foam at their feet.
+  for (const [x, z, s] of [[-12.6, -6.8, 1.0], [-12.2, 6.4, 0.85], [12.8, 6.8, 1.1],
+    [-4, 10.6, 0.9], [8.5, 10.8, 0.75], [13.6, -4.5, 0.8], [-14.2, -3, 0.95]]) {
+    const rocks = makeRockCluster(THREE, s, Math.round(x * 3 + z) + 60);
+    rocks.position.set(x, -0.62, z);
+    group.add(rocks);
+  }
+  // Potted palms on the side docks and torches flanking the deck corners —
+  // Torch light is faked with glow + deck pool: real point lights are
+  // reserved for the player's lantern so weak GPUs keep their frame rate.
+  for (const [x, z, y, h, lean] of [[-11.6, 8.7, -0.34, 2.5, 0.42], [11.9, 9.1, -0.52, 2.1, -0.4],
+    [-11.4, -8.8, 0.30, 3.0, 0.36], [-13.4, -4.2, -0.22, 2.7, 0.3]]) {
+    add(group, cyl(THREE, 0.46, 0.36, 0.62, mat(THREE, 0x8a4a34, 0.95), 14), x, y + 0.31, z);
+    add(group, cyl(THREE, 0.50, 0.50, 0.12, mat(THREE, 0x9a563e, 0.95), 14), x, y + 0.64, z);
+    const palm = makePalm(THREE, h, lean);
+    palm.position.set(x, y + 0.62, z);
+    palm.rotation.y = x * 1.3;
+    group.add(palm);
+    animated.palms.push(palm);
+  }
+  for (const [x, z, lit] of [[-11.9, 7.6, false], [11.9, 7.6, false], [-11.9, -7.7, false], [11.9, -7.7, false]]) {
+    const torch = makeTorch(THREE, lit);
+    torch.position.set(x, -0.30, z);
+    group.add(torch);
+    animated.torches.push(torch);
   }
 
   // Shallows: glowing tide pools with concentric splash rings.
@@ -746,7 +1042,7 @@ export function buildPier(THREE, level, pierIndex) {
   }
 
   // Cover: crates, barrels, masts — all raycast blockers.
-  const crateTones = [0xb07f45, 0x9c6c38, 0xc08d4f];
+  const crateTones = [0xd8a860, 0xc49250, 0xe2b46e];
   level.crates.forEach(([x, z, w, d, stack], i) => {
     const crate = makeCrate(THREE, w, d, stack, crateTones[i % 3]);
     crate.position.set(x, 0, z);
@@ -894,6 +1190,41 @@ export function buildPier(THREE, level, pierIndex) {
     animated.fogBanks.push({ mesh: bank, baseX: x, phase: i * 1.37 });
   });
 
-  group.add(makeBackdrop(THREE, pierIndex));
+  // Foam lace along both long edges of the pier, breathing with the swell.
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 16; i++) {
+      const foam = new THREE.Mesh(new THREE.CircleGeometry(0.34 + (i % 3) * 0.10, 16),
+        new THREE.MeshBasicMaterial({ color: 0xe8f8ff, transparent: true, opacity: 0.34, depthWrite: false }));
+      foam.rotation.x = -Math.PI / 2;
+      foam.scale.set(1.7, 0.62, 1);
+      foam.position.set(-11 + i * 1.45, -0.47, side * (7.45 + (i % 2) * 0.35));
+      foam.renderOrder = 2;
+      group.add(foam);
+      animated.foamEdge.push({ mesh: foam, phase: i * 0.83 + (side > 0 ? 1.9 : 0), baseZ: foam.position.z });
+    }
+  }
+  // Layered fog sheets: broad translucent planes at three heights over the
+  // water and quay, drifting at different speeds. They never cross the deck
+  // centre, so atmosphere deepens without hiding a single cone.
+  const layerSpecs = [
+    [0, 0.55, -11.5, 44, 5.5, 0.13, 0.10], [0, 1.5, -14.5, 48, 6.5, 0.16, -0.07],
+    [-6, 0.8, 11.8, 30, 4.5, 0.11, 0.14], [8, 2.3, -17.5, 40, 7, 0.18, 0.05],
+    [0, 3.4, -20, 52, 8, 0.20, -0.04],
+  ];
+  for (const [x, y, z, w, d, opacity, speed] of layerSpecs) {
+    const sheet = new THREE.Mesh(new THREE.PlaneGeometry(w, d),
+      new THREE.MeshBasicMaterial({ color: 0xdceef4, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide }));
+    sheet.rotation.x = -Math.PI / 2;
+    sheet.position.set(x, y, z);
+    sheet.renderOrder = 7;
+    group.add(sheet);
+    animated.fogLayers.push({ mesh: sheet, baseX: x, speed, phase: x + z });
+  }
+
+  const backdrop = makeBackdrop(THREE, pierIndex);
+  backdrop.position.z = 2.4; // bring the tiered quay into the gameplay frame
+  group.add(backdrop);
+  animated.palms.push(...backdrop.userData.palms);
+  animated.torches.push(...backdrop.userData.torches);
   return { group, cover, animated, boat, exitRing, exit: { x: 10.15, z: level.exitZ } };
 }
