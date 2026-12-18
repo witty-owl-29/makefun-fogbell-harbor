@@ -74,12 +74,17 @@ function makeRockCluster(THREE, scale = 1, seedStart = 7) {
   let seed = seedStart * 7919 + 13;
   const rand = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
   const stoneTones = [0x4a5a63, 0x3d4d57, 0x57666e, 0x44525c];
-  const count = 3;
+  const count = 6;
   for (let i = 0; i < count; i++) {
-    const r = (0.42 + rand() * 0.55) * scale;
+    // Two stacked layers: a broad base in the water, smaller rocks piled
+    // on top, so the coastline has real height instead of flat pebbles.
+    const layer = i < 3 ? 0 : 1;
+    const r = (layer ? 0.30 + rand() * 0.36 : 0.48 + rand() * 0.58) * scale;
     const rock = add(group,
       new THREE.Mesh(new THREE.DodecahedronGeometry(r, 0), mat(THREE, stoneTones[i % 4], 0.96)),
-      (rand() - 0.5) * 1.5 * scale, r * 0.32, (rand() - 0.5) * 1.1 * scale, false, false);
+      (rand() - 0.5) * (layer ? 0.9 : 1.6) * scale,
+      r * 0.32 + layer * 0.52 * scale,
+      (rand() - 0.5) * (layer ? 0.7 : 1.15) * scale, false, false);
     rock.scale.set(1 + rand() * 0.5, 0.55 + rand() * 0.3, 0.85 + rand() * 0.4);
     rock.rotation.set(rand() * 0.6, rand() * Math.PI, rand() * 0.4);
     if (i === 0) {
@@ -795,6 +800,180 @@ function makeExitBoat(THREE) {
   return group;
 }
 
+// ---- V3.1 structural helpers ------------------------------------------------
+// The harbour is built, not decorated: every platform below stands on posts,
+// diagonal braces and joists, and is joined to the deck by stairs, bridges
+// and railings at three different heights. All of it sits outside the
+// gameplay rectangle, so navigation, cones and collision never change.
+
+// A beam stretched between two points — braces, bridge rails, crane ties.
+function beamBetween(THREE, parent, ax, ay, az, bx, by, bz, thick, material) {
+  const a = new THREE.Vector3(ax, ay, az);
+  const b = new THREE.Vector3(bx, by, bz);
+  const dir = b.clone().sub(a);
+  const len = dir.length();
+  const beam = new THREE.Mesh(new THREE.BoxGeometry(thick, len, thick), material);
+  beam.position.copy(a).add(b).multiplyScalar(0.5);
+  beam.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+  beam.castShadow = false;
+  beam.receiveShadow = true;
+  parent.add(beam);
+  return beam;
+}
+
+// A plank platform with visible structure: segmented deck boards with
+// staggered joints, a fascia beam, joist ends, posts into the water and
+// diagonal braces tying the posts back to the deck edge.
+function makePlatform(THREE, cx, cz, w, d, topY, tones, alongX = true) {
+  const group = new THREE.Group();
+  const dark = mat(THREE, 0x241610, 0.92);
+  const rows = Math.max(2, Math.round((alongX ? d : w) / 0.62));
+  for (let row = 0; row < rows; row++) {
+    const off = -((alongX ? d : w) / 2) + (row + 0.5) * ((alongX ? d : w) / rows);
+    const span = alongX ? w : d;
+    let cursor = -span / 2 + ((row % 3) * 1.35);
+    let seg = 0;
+    while (cursor < span / 2 - 0.4) {
+      const segLen = Math.min(2.6 + ((row + seg) % 3) * 0.85, span / 2 - cursor);
+      const tone = tones[(row + seg) % tones.length];
+      const board = alongX
+        ? box(THREE, segLen - 0.07, 0.22, (d / rows) - 0.06, woodMat(THREE, tone, 0.88, 2, 1))
+        : box(THREE, (w / rows) - 0.06, 0.22, segLen - 0.07, woodMat(THREE, tone, 0.88, 1, 2));
+      add(group, board,
+        cx + (alongX ? cursor + segLen / 2 : off),
+        topY - 0.11 + ((row + seg) % 2) * 0.018,
+        cz + (alongX ? off : cursor + segLen / 2), false, true);
+      cursor += segLen;
+      seg++;
+    }
+  }
+  // Fascia beams on both long edges, joists underneath across the span.
+  for (const side of [-1, 1]) {
+    if (alongX) add(group, box(THREE, w + 0.15, 0.42, 0.30, dark), cx, topY - 0.30, cz + side * (d / 2), false, true);
+    else add(group, box(THREE, 0.30, 0.42, d + 0.15, dark), cx + side * (w / 2), topY - 0.30, cz, false, true);
+  }
+  const joists = Math.max(4, Math.floor((alongX ? w : d) / 1.55));
+  for (let i = 0; i < joists; i++) {
+    const t = -((alongX ? w : d) / 2) + 0.6 + i * (((alongX ? w : d) - 1.2) / (joists - 1));
+    if (alongX) add(group, box(THREE, 0.24, 0.30, d + 0.55, dark), cx + t, topY - 0.38, cz, false, false);
+    else add(group, box(THREE, w + 0.55, 0.30, 0.24, dark), cx, topY - 0.38, cz + t, false, false);
+  }
+  // Posts down into the water with diagonal braces back to the fascia.
+  const posts = Math.max(3, Math.floor((alongX ? w : d) / 2.5));
+  for (let i = 0; i < posts; i++) {
+    const t = -((alongX ? w : d) / 2) + 0.55 + i * (((alongX ? w : d) - 1.1) / Math.max(1, posts - 1));
+    for (const side of [-1, 1]) {
+      const px = alongX ? cx + t : cx + side * (w / 2 - 0.18);
+      const pz = alongX ? cz + side * (d / 2 - 0.18) : cz + t;
+      const postH = topY + 1.25;
+      add(group, cyl(THREE, 0.14, 0.18, postH, dark, 9), px, topY - postH / 2, pz, false, false);
+      const bx = alongX ? px + (i % 2 ? 0.95 : -0.95) : px;
+      const bz = alongX ? pz : pz + (i % 2 ? 0.95 : -0.95);
+      beamBetween(THREE, group, px, topY - postH + 0.35, pz, bx, topY - 0.42, bz, 0.15, dark);
+    }
+  }
+  return group;
+}
+
+// Wooden railing: chunky posts, two horizontal rails, ball caps on the ends.
+function makeRailing(THREE, x0, z0, x1, z1, baseY, tone = 0x6b4a2c) {
+  const group = new THREE.Group();
+  const wood = woodMat(THREE, tone, 0.88, 3, 1);
+  const dark = mat(THREE, 0x3a2818, 0.9);
+  const len = Math.hypot(x1 - x0, z1 - z0);
+  const posts = Math.max(2, Math.round(len / 1.55) + 1);
+  for (let i = 0; i < posts; i++) {
+    const t = i / (posts - 1);
+    const px = x0 + (x1 - x0) * t, pz = z0 + (z1 - z0) * t;
+    add(group, box(THREE, 0.16, 1.02, 0.16, dark), px, baseY + 0.51, pz, false, false);
+    if (i === 0 || i === posts - 1) {
+      add(group, ball(THREE, 0.14, mat(THREE, 0xd9a84e, 0.4, 0.7), 10, 8), px, baseY + 1.10, pz, false, false);
+    }
+  }
+  beamBetween(THREE, group, x0, baseY + 0.98, z0, x1, baseY + 0.98, z1, 0.13, wood);
+  beamBetween(THREE, group, x0, baseY + 0.55, z0, x1, baseY + 0.55, z1, 0.10, wood);
+  return group;
+}
+
+// A real staircase: treads, stringers and a handrail, climbing from
+// (x0,z0,baseY) toward (x1,z1,topY). Visual only — outside navigation.
+function makeStairs(THREE, x0, z0, baseY, x1, z1, topY, width = 1.7) {
+  const group = new THREE.Group();
+  const treadMat = woodMat(THREE, 0x7a5636, 0.88, 2, 1);
+  const dark = mat(THREE, 0x33241a, 0.92);
+  const steps = Math.max(3, Math.round(Math.abs(topY - baseY) / 0.24));
+  const dx = x1 - x0, dz = z1 - z0;
+  const alongX = Math.abs(dx) > Math.abs(dz);
+  for (let i = 0; i < steps; i++) {
+    const t = (i + 0.5) / steps;
+    const y = baseY + (topY - baseY) * ((i + 1) / steps) - 0.07;
+    const tread = alongX
+      ? box(THREE, Math.abs(dx) / steps + 0.16, 0.14, width, treadMat)
+      : box(THREE, width, 0.14, Math.abs(dz) / steps + 0.16, treadMat);
+    add(group, tread, x0 + dx * t, y, z0 + dz * t, false, true);
+  }
+  for (const side of [-1, 1]) {
+    const ox = alongX ? 0 : side * (width / 2 - 0.08);
+    const oz = alongX ? side * (width / 2 - 0.08) : 0;
+    beamBetween(THREE, group, x0 + ox, baseY - 0.05, z0 + oz, x1 + ox, topY - 0.05, z1 + oz, 0.16, dark);
+    beamBetween(THREE, group, x0 + ox, baseY + 0.92, z0 + oz, x1 + ox, topY + 0.92, z1 + oz, 0.11, treadMat);
+    for (const t of [0.05, 0.5, 0.95]) {
+      const px = x0 + dx * t + ox, pz = z0 + dz * t + oz;
+      const py = baseY + (topY - baseY) * t;
+      add(group, box(THREE, 0.13, 0.95, 0.13, dark), px, py + 0.45, pz, false, false);
+    }
+  }
+  return group;
+}
+
+// An arched footbridge: segmented deck rising to a crown, trestle bents
+// underneath, railings following the arc on both sides.
+function makeBridge(THREE, cx, z0, z1, y0, y1, crown, width = 1.9) {
+  const group = new THREE.Group();
+  const tones = [0x8a6238, 0x75502e, 0x96693c];
+  const dark = mat(THREE, 0x2c1e12, 0.92);
+  const segs = 9;
+  const pointAt = (t) => ({
+    z: z0 + (z1 - z0) * t,
+    y: y0 + (y1 - y0) * t + Math.sin(t * Math.PI) * crown,
+  });
+  for (let i = 0; i < segs; i++) {
+    const a = pointAt(i / segs), b = pointAt((i + 1) / segs);
+    const segLen = Math.hypot(b.z - a.z, b.y - a.y);
+    const board = add(group, box(THREE, width, 0.18, segLen + 0.10,
+      woodMat(THREE, tones[i % 3], 0.88, 2, 1)), cx, (a.y + b.y) / 2 - 0.09, (a.z + b.z) / 2, false, true);
+    board.rotation.x = Math.atan2(a.y - b.y, b.z - a.z);
+    for (const side of [-1, 1]) {
+      beamBetween(THREE, group, cx + side * (width / 2 - 0.07), a.y - 0.22, a.z,
+        cx + side * (width / 2 - 0.07), b.y - 0.22, b.z, 0.20, dark);
+      beamBetween(THREE, group, cx + side * (width / 2 - 0.07), a.y + 0.92, a.z,
+        cx + side * (width / 2 - 0.07), b.y + 0.92, b.z, 0.12, woodMat(THREE, 0x6b4a2c, 0.88, 2, 1));
+      beamBetween(THREE, group, cx + side * (width / 2 - 0.07), a.y + 0.50, a.z,
+        cx + side * (width / 2 - 0.07), b.y + 0.50, b.z, 0.09, dark);
+    }
+  }
+  for (const t of [0, 0.25, 0.5, 0.75, 1]) {
+    const p = pointAt(t);
+    for (const side of [-1, 1]) {
+      add(group, box(THREE, 0.15, 1.0, 0.15, dark), cx + side * (width / 2 - 0.07), p.y + 0.46, p.z, false, false);
+    }
+  }
+  // Trestle bents: paired legs with cross braces standing in the water.
+  for (const t of [0.22, 0.5, 0.78]) {
+    const p = pointAt(t);
+    for (const side of [-1, 1]) {
+      const legH = p.y + 1.15;
+      add(group, cyl(THREE, 0.15, 0.19, legH, dark, 9),
+        cx + side * (width / 2 - 0.12), p.y - legH / 2, p.z, false, false);
+    }
+    beamBetween(THREE, group, cx - width / 2 + 0.12, p.y - 0.4, p.z,
+      cx + width / 2 - 0.12, -0.95, p.z, 0.14, dark);
+    beamBetween(THREE, group, cx + width / 2 - 0.12, p.y - 0.4, p.z,
+      cx - width / 2 + 0.12, -0.95, p.z, 0.14, dark);
+  }
+  return group;
+}
+
 function makeBackdrop(THREE, pierIndex) {
   const group = new THREE.Group();
   const palms = [];
@@ -803,19 +982,35 @@ function makeBackdrop(THREE, pierIndex) {
   const roofMat = mat(THREE, 0x14384a, 1);
   const wallTones = [0x2c5f74, 0x35687c, 0x244f63, 0x3d6b74];
   const roofTones = [0x8a4632, 0x9a5138, 0x7c3e2e, 0x2c5f74];
-  // Stone quay the far shore stands on, with a lower timber walk in front:
-  // two height tiers before the houses even start.
-  add(group, box(THREE, 46, 1.1, 4.6, mat(THREE, 0x3d4d57, 0.98)), 0, -0.55, -16.2, false, false);
-  add(group, box(THREE, 46, 0.34, 1.7, woodMat(THREE, 0x4a3421, 0.92, 14, 1)), 0, -0.28, -13.4, false, false);
+  // Stepped stone quay: three stone tiers climb from the water to the
+  // houses, with a timber walk on posts in front and stone stairs cut
+  // through the tiers where the footbridges land.
+  const stoneTones = [0x46555f, 0x3d4d57, 0x52626c];
+  add(group, box(THREE, 46, 0.85, 1.5, mat(THREE, stoneTones[0], 0.98)), 0, -0.72, -13.15, false, false);
+  add(group, box(THREE, 46, 1.15, 1.6, mat(THREE, stoneTones[1], 0.98)), 0, -0.55, -14.35, false, false);
+  add(group, box(THREE, 46, 1.45, 3.4, mat(THREE, stoneTones[2], 0.98)), 0, -0.40, -16.3, false, false);
+  for (let i = 0; i < 23; i++) { // block joints on the quay face
+    add(group, box(THREE, 0.10, 0.78, 0.08, mat(THREE, 0x2e3b43, 1)), -22 + i * 2, -0.68, -12.38, false, false);
+    add(group, box(THREE, 0.10, 1.05, 0.08, mat(THREE, 0x2e3b43, 1)), -21 + i * 2, -0.50, -13.53, false, false);
+  }
+  add(group, box(THREE, 46, 0.30, 1.7, woodMat(THREE, 0x5a4028, 0.92, 14, 1)), 0, 0.02, -12.55, false, false);
   for (let i = 0; i < 15; i++) {
-    add(group, cyl(THREE, 0.13, 0.16, 1.5, mat(THREE, 0x33241a, 0.95), 8), -21 + i * 3, -0.85, -12.7, false, false);
+    add(group, cyl(THREE, 0.13, 0.16, 1.7, mat(THREE, 0x33241a, 0.95), 8), -21 + i * 3, -0.80, -11.95, false, false);
+    beamBetween(THREE, group, -21 + i * 3, -1.35, -11.95, -21 + i * 3 + (i % 2 ? 0.9 : -0.9), -0.05, -12.45, 0.12, mat(THREE, 0x33241a, 0.95));
+  }
+  // Stone stairs up the tiers at the two bridge landings.
+  for (const sx of [-8.5, 7.5]) {
+    for (let i = 0; i < 4; i++) {
+      add(group, box(THREE, 2.0, 0.22, 0.62, mat(THREE, stoneTones[i % 3], 0.98)),
+        sx, -0.18 + i * 0.24, -12.9 - i * 0.58, false, false);
+    }
   }
   // Harbor houses along the far shore (north): varied heights, terracotta
   // roofs, lit windows, chimneys — the tropical diorama, muted for night.
   const windowMat = new THREE.MeshStandardMaterial({ color: 0xffd97a, emissive: 0xffb84d, emissiveIntensity: 1.7 });
   for (let i = 0; i < 9; i++) {
     const x = -19 + i * 4.6 + ((i * 37 + pierIndex * 11) % 3) * 0.5;
-    const h = 1.6 + ((i * 53 + pierIndex * 7) % 5) * 0.55;
+    const h = 1.15 + ((i * 53 + pierIndex * 7) % 5) * 0.42;
     const w = 3.1 + ((i * 29 + pierIndex) % 3) * 0.45;
     add(group, box(THREE, w, h + 1.2, 2.7, mat(THREE, wallTones[i % 4], 1)), x, (h + 1.2) / 2 - 0.1, -16.4, false, false);
     add(group, box(THREE, w * 0.72, h * 0.55, 2.2, mat(THREE, wallTones[(i + 2) % 4], 1)),
@@ -833,6 +1028,23 @@ function makeBackdrop(THREE, pierIndex) {
         x - w / 2 + 0.65 + win * (w - 1.3) / 3, 0.55 + ((i + win) % 3) * 0.72, -15.02, false, false);
     }
     add(group, box(THREE, 0.62, 1.05, 0.07, mat(THREE, 0x33241a, 0.95)), x, 0.42, -15.02, false, false);
+    // Timber balcony on brackets with an outside stair — the houses are
+    // built structures with levels, not flat silhouettes on the quay.
+    if (i % 2 === 0) {
+      const balcY = 1.28 + (i % 3) * 0.22;
+      add(group, box(THREE, w * 0.82, 0.14, 0.95, woodMat(THREE, 0x6b4a2c, 0.9, 3, 1)), x, balcY, -14.62, false, false);
+      for (const bx of [-0.36, 0, 0.36]) {
+        beamBetween(THREE, group, x + bx * w, balcY - 0.62, -15.02, x + bx * w, balcY - 0.05, -14.28, 0.11, mat(THREE, 0x33241a, 0.95));
+      }
+      group.add(makeRailing(THREE, x - w * 0.41, -14.22, x + w * 0.41, -14.22, balcY + 0.07, 0x7a5636));
+      group.add(makeStairs(THREE, x + w * 0.62, -13.55, 0.18, x + w * 0.40, -14.45, balcY + 0.07, 0.95));
+    } else {
+      // Striped awning over the door on two angled struts.
+      const awning = add(group, box(THREE, 1.7, 0.08, 0.95, mat(THREE, i % 4 === 1 ? 0x9a4034 : 0x2e6b5e, 0.95)), x, 1.22, -14.62, false, false);
+      awning.rotation.x = 0.42;
+      beamBetween(THREE, group, x - 0.78, 0.55, -15.0, x - 0.78, 1.08, -14.30, 0.08, mat(THREE, 0x33241a, 0.95));
+      beamBetween(THREE, group, x + 0.78, 0.55, -15.0, x + 0.78, 1.08, -14.30, 0.08, mat(THREE, 0x33241a, 0.95));
+    }
   }
   // Palms and torches along the quay walk, rocks at the waterline.
   for (const [x, z, h, lean] of [[-16.5, -13.6, 3.8, 0.4], [-8.5, -13.2, 3.1, -0.3], [-1, -13.7, 4.1, 0.32],
@@ -940,11 +1152,36 @@ export function buildPier(THREE, level, pierIndex) {
   // Deck planks: deep slate-brown night wood (dark-floor variant). The floor
   // sits far below every actor in value, so the green player, amber-red
   // vision cones, lantern pools and pale crates all read by contrast first.
-  const plankTones = [0x4a3826, 0x3e2d1e, 0x55402c, 0x33251a];
+  const plankTones = [0x4a3826, 0x3e2d1e, 0x55402c, 0x33251a, 0x5d4630, 0x443322];
   for (let row = 0; row < 14; row++) {
     const z = -6.5 + row * 1.0 + 0.5;
-    const plank = add(group, box(THREE, 22.8, 0.36, 0.94, woodMat(THREE, plankTones[(row + pierIndex) % 4], 0.78, 6, 1)), 0, -0.18, z, false, true);
-    plank.receiveShadow = true;
+    // Segmented boards with staggered butt joints and per-board tone and
+    // grain repeat: the deck reads as built planking, not one flat sheet.
+    let cursor = -11.4 + ((row * 7 + pierIndex * 3) % 4) * 1.15;
+    let seg = 0;
+    while (cursor < 11.0) {
+      const segLen = Math.min(3.1 + ((row + seg * 2) % 3) * 1.05, 11.4 - cursor);
+      const plank = add(group, box(THREE, segLen - 0.08, 0.36, 0.92,
+        woodMat(THREE, plankTones[(row + seg + pierIndex) % plankTones.length], 0.78, 2 + (seg % 3), 1)),
+        cursor + segLen / 2, -0.18 + ((row + seg) % 2) * 0.016, z, false, true);
+      plank.receiveShadow = true;
+      cursor += segLen;
+      seg++;
+    }
+  }
+  // Joist ends and diagonal braces under both long edges: the structure
+  // that carries the deck, most visible on the south foreground face.
+  const joistMat = mat(THREE, 0x2c1e12, 0.92);
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 13; i++) {
+      const x = -10.8 + i * 1.8;
+      add(group, box(THREE, 0.26, 0.34, 1.15, joistMat), x, -0.34, side * 7.28, false, false);
+    }
+    for (let i = 0; i < 9; i++) {
+      const x = -10.8 + i * 2.7;
+      beamBetween(THREE, group, x, -1.42, side * 7.05, x + (i % 2 ? 1.35 : -1.35), -0.28, side * 7.02, 0.17, joistMat);
+      beamBetween(THREE, group, x, -1.42, side * 7.05, x + (i % 2 ? -1.35 : 1.35), -0.28, side * 7.02, 0.13, joistMat);
+    }
   }
   // Edge beams, pilings and bollards.
   const beamMat = mat(THREE, 0x1a110a, 0.9);
@@ -961,33 +1198,95 @@ export function buildPier(THREE, level, pierIndex) {
     }
   }
 
-  // Tiered side docks: a lower south jetty and a raised north walkway step
-  // the harbour down to the water in three heights. All dressing sits
-  // outside the gameplay rectangle, so lanes and cones stay clean.
-  const sideWood = woodMat(THREE, 0x4a3421, 0.9, 8, 1);
-  const sideWood2 = woodMat(THREE, 0x3c2a1c, 0.92, 8, 1);
-  for (const [cx, cz, w, d, topY, material] of [
-    [-6.5, 8.6, 11, 2.6, -0.34, sideWood], [5.5, 8.9, 9, 2.2, -0.52, sideWood2],
-    [-7, -8.7, 10, 2.4, 0.30, sideWood], [6, -8.9, 9, 2.0, 0.52, sideWood2],
-    [-13.4, 0, 2.4, 9, -0.22, sideWood2],
-  ]) {
-    add(group, box(THREE, w, 0.30, d, material), cx, topY - 0.15, cz, false, true);
-    const posts = Math.max(3, Math.floor(w / 2.4));
-    for (let i = 0; i < posts; i++) {
-      const px = cx - w / 2 + 0.5 + i * (w - 1) / Math.max(1, posts - 1);
-      for (const pz of [cz - d / 2 + 0.25, cz + d / 2 - 0.25]) {
-        add(group, cyl(THREE, 0.13, 0.16, topY + 1.15, beamMat, 8), px, (topY - 1.15) / 2, pz, false, false);
-      }
+  // V3.1 multi-level harbour structure, integrated around the deck:
+  // a raised north walkway (+0.85) with railings, the gameplay deck (0),
+  // a lower south jetty (-0.78) and a west dock (-0.45) — three clear
+  // heights inside the frame, joined by real staircases and two arched
+  // footbridges to the stone quay. Everything stands on posts, joists
+  // and diagonal braces; everything is outside the gameplay rectangle.
+  const walkTones = [0x9a7448, 0x86603a, 0xa87e4e, 0x75502e];
+  const jettyTones = [0x5a4028, 0x4a3421, 0x65482e];
+  group.add(makePlatform(THREE, 0, -8.65, 23.2, 2.3, 0.85, walkTones, true));
+  group.add(makePlatform(THREE, -1, 8.85, 21.5, 2.5, -0.78, jettyTones, true));
+  group.add(makePlatform(THREE, -13.35, 0.4, 2.5, 11.5, -0.45, jettyTones, false));
+  group.add(makePlatform(THREE, 13.9, 5.6, 2.6, 6.5, -0.62, jettyTones, false));
+  // Railings: north walkway front edge (gaps where stairs and bridges
+  // land), south jetty water edge, west dock water edge.
+  group.add(makeRailing(THREE, -11.4, -7.62, -9.6, -7.62, 0.85));
+  group.add(makeRailing(THREE, -7.4, -7.62, -4.7, -7.62, 0.85));
+  group.add(makeRailing(THREE, -2.3, -7.62, 6.4, -7.62, 0.85));
+  group.add(makeRailing(THREE, 8.6, -7.62, 11.4, -7.62, 0.85));
+  group.add(makeRailing(THREE, -11.6, 9.98, 9.6, 9.98, -0.78, 0x5a4028));
+  group.add(makeRailing(THREE, -14.48, -5.2, -14.48, 6.0, -0.45, 0x5a4028));
+  group.add(makeRailing(THREE, 15.08, 2.6, 15.08, 8.6, -0.62, 0x5a4028));
+  // Staircases joining the levels: deck up to the north walkway at both
+  // ends, deck down to the south jetty twice, deck down to the west dock.
+  group.add(makeStairs(THREE, -10.4, -6.55, 0, -10.4, -8.15, 0.85, 1.9));
+  group.add(makeStairs(THREE, 10.3, -6.55, 0, 10.3, -8.15, 0.85, 1.9));
+  group.add(makeStairs(THREE, -4.2, 6.55, 0, -4.2, 8.25, -0.78, 2.0));
+  group.add(makeStairs(THREE, 6.2, 6.55, 0, 6.2, 8.25, -0.78, 2.0));
+  group.add(makeStairs(THREE, -3.5, -6.55, 0, -3.5, -8.15, 0.85, 2.1));
+  group.add(makeStairs(THREE, -11.35, 3.4, 0, -12.75, 3.4, -0.45, 1.8));
+  // Arched footbridges from the raised walkway across to the quay walk,
+  // landing on the stone stairs cut through the quay tiers.
+  group.add(makeBridge(THREE, -8.5, -9.55, -13.1, 0.85, 0.30, 0.62, 2.0));
+  group.add(makeBridge(THREE, 7.5, -9.55, -13.1, 0.85, 0.30, 0.62, 2.0));
+  const loadStack = makeCrate(THREE, 1.5, 1.5, 2, 0xd8a860);
+  loadStack.position.set(9.9, 0.85, -8.75);
+  group.add(loadStack);
+  for (const bx of [-9.8, -9.0, 7.9]) {
+    const b = makeBarrel(THREE, 0x8a5a34);
+    b.position.set(bx, bx > 0 ? -0.78 : 0.85, bx > 0 ? 9.0 : -8.8);
+    group.add(b);
+  }
+  // Harbour gantry crane over the north walkway: braced timber legs, a
+  // long jib, tie rods and a crate hanging from the hook — working
+  // architecture that gives the backdrop a vertical silhouette.
+  const craneMat = woodMat(THREE, 0x5f422a, 0.9, 1, 3);
+  const craneDark = mat(THREE, 0x2c1e12, 0.92);
+  for (const lx of [-4.9, -2.1]) {
+    for (const lz of [-9.55, -7.85]) {
+      add(group, box(THREE, 0.30, 3.6, 0.30, craneMat), lx, 0.85 + 1.8, lz, false, false);
     }
+    beamBetween(THREE, group, lx, 1.0, -9.55, lx, 4.3, -7.85, 0.14, craneDark);
+    beamBetween(THREE, group, lx, 1.0, -7.85, lx, 4.3, -9.55, 0.14, craneDark);
   }
-  // Steps down to the south jetty and up to the north walkway.
-  for (let i = 0; i < 3; i++) {
-    add(group, box(THREE, 1.7, 0.16, 0.55, sideWood), -10.6, -0.10 - i * 0.13, 7.35 + i * 0.5, false, true);
-    add(group, box(THREE, 1.7, 0.16, 0.55, sideWood), 10.4, 0.10 + i * 0.15, -7.35 - i * 0.5, false, true);
+  add(group, box(THREE, 0.34, 0.34, 2.6, craneMat), -4.9, 4.55, -8.7, false, false);
+  add(group, box(THREE, 0.34, 0.34, 2.6, craneMat), -2.1, 4.55, -8.7, false, false);
+  const jib = add(group, box(THREE, 4.6, 0.30, 0.30, craneMat), -3.5, 4.78, -8.7, false, false);
+  jib.rotation.z = 0.0;
+  beamBetween(THREE, group, -5.55, 4.85, -8.7, -4.9, 3.2, -8.7, 0.07, craneDark);
+  beamBetween(THREE, group, -1.45, 4.85, -8.7, -2.1, 3.2, -8.7, 0.07, craneDark);
+  beamBetween(THREE, group, -2.65, 4.72, -8.7, -2.65, 3.55, -8.7, 0.05, craneDark);
+  const hookCrate = makeCrate(THREE, 1.15, 1.15, 1, 0xd8a860);
+  hookCrate.position.set(-2.65, 2.62, -8.7);
+  hookCrate.rotation.y = 0.3;
+  group.add(hookCrate);
+  // Two-storey harbour warehouse anchoring the north-west corner, with a
+  // balcony, outside stair and a hoist beam over the west dock.
+  const wh = new THREE.Group();
+  wh.position.set(-13.1, -0.45, -8.55);
+  wh.scale.setScalar(0.92);
+  add(wh, box(THREE, 3.6, 2.2, 3.0, woodMat(THREE, 0x4e5e66, 0.95, 3, 2)), 0, 1.1, 0, false, false);
+  add(wh, box(THREE, 3.2, 1.7, 2.7, woodMat(THREE, 0x5d6e76, 0.95, 3, 2)), 0, 3.05, 0, false, false);
+  const whRoof = add(wh, new THREE.Mesh(new THREE.ConeGeometry(2.75, 1.25, 4), mat(THREE, 0x8a4632, 0.95)), 0, 4.5, 0, false, false);
+  whRoof.rotation.y = Math.PI / 4; whRoof.scale.z = 0.8;
+  add(wh, box(THREE, 3.7, 0.16, 1.0, woodMat(THREE, 0x6b4a2c, 0.9, 3, 1)), 0, 2.28, 1.95, false, false);
+  wh.add(makeRailing(THREE, -1.8, 2.38, 1.8, 2.38, 2.36, 0x7a5636));
+  wh.add(makeStairs(THREE, 2.35, 3.1, 0, 1.55, 2.15, 2.36, 1.0));
+  const whWin = new THREE.MeshStandardMaterial({ color: 0xffd97a, emissive: 0xffb84d, emissiveIntensity: 1.6 });
+  for (const wx of [-1.05, 0, 1.05]) {
+    add(wh, box(THREE, 0.52, 0.68, 0.07, whWin), wx, 3.15, 1.38, false, false);
+    add(wh, box(THREE, 0.52, 0.68, 0.07, whWin), wx, 1.25, 1.53, false, false);
   }
+  add(wh, box(THREE, 0.85, 1.5, 0.08, mat(THREE, 0x33241a, 0.95)), 0, 0.78, 1.53, false, false);
+  beamBetween(THREE, wh, 0, 3.9, 1.2, 0, 3.35, 3.3, 0.16, craneMat);
+  beamBetween(THREE, wh, 0, 3.35, 3.3, 0, 2.45, 3.3, 0.05, craneDark);
+  group.add(wh);
   // Rocks breaking the waterline around the pier, foam at their feet.
-  for (const [x, z, s] of [[-12.6, -6.8, 1.0], [-12.2, 6.4, 0.85], [12.8, 6.8, 1.1],
-    [-4, 10.6, 0.9], [8.5, 10.8, 0.75], [13.6, -4.5, 0.8], [-14.2, -3, 0.95]]) {
+  for (const [x, z, s] of [[-12.9, -6.9, 1.45], [-12.4, 7.2, 1.25], [13.1, 7.4, 1.55],
+    [-4, 11.2, 1.3], [8.5, 11.4, 1.1], [14.6, -4.8, 1.2], [-15.2, -3, 1.35],
+    [-15.6, 5.5, 1.15], [15.8, 1.5, 1.3], [2, 11.6, 0.95]]) {
     const rocks = makeRockCluster(THREE, s, Math.round(x * 3 + z) + 60);
     rocks.position.set(x, -0.62, z);
     group.add(rocks);
@@ -995,8 +1294,8 @@ export function buildPier(THREE, level, pierIndex) {
   // Potted palms on the side docks and torches flanking the deck corners —
   // Torch light is faked with glow + deck pool: real point lights are
   // reserved for the player's lantern so weak GPUs keep their frame rate.
-  for (const [x, z, y, h, lean] of [[-11.6, 8.7, -0.34, 2.5, 0.42], [11.9, 9.1, -0.52, 2.1, -0.4],
-    [-11.4, -8.8, 0.30, 3.0, 0.36], [-13.4, -4.2, -0.22, 2.7, 0.3]]) {
+  for (const [x, z, y, h, lean] of [[-11.1, 8.95, -0.78, 2.5, 0.42], [9.15, 9.05, -0.78, 2.1, -0.4],
+    [-11.15, -8.75, 0.85, 3.0, 0.36], [-13.4, -4.2, -0.45, 2.7, 0.3]]) {
     add(group, cyl(THREE, 0.46, 0.36, 0.62, mat(THREE, 0x8a4a34, 0.95), 14), x, y + 0.31, z);
     add(group, cyl(THREE, 0.50, 0.50, 0.12, mat(THREE, 0x9a563e, 0.95), 14), x, y + 0.64, z);
     const palm = makePalm(THREE, h, lean);
@@ -1005,9 +1304,10 @@ export function buildPier(THREE, level, pierIndex) {
     group.add(palm);
     animated.palms.push(palm);
   }
-  for (const [x, z, lit] of [[-11.9, 7.6, false], [11.9, 7.6, false], [-11.9, -7.7, false], [11.9, -7.7, false]]) {
+  for (const [x, z, y, lit] of [[-11.35, 8.9, -0.78, false], [9.45, 8.9, -0.78, false],
+    [-11.25, -8.75, 0.85, false], [11.25, -8.75, 0.85, false]]) {
     const torch = makeTorch(THREE, lit);
-    torch.position.set(x, -0.30, z);
+    torch.position.set(x, y, z);
     group.add(torch);
     animated.torches.push(torch);
   }
