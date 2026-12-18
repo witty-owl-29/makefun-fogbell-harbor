@@ -116,6 +116,15 @@ const state = {
   mainThreat: null,
   threatMarker: null,
   bestScore: 0,
+  // V3.2: pier statistics and campaign statistics are separate ledgers.
+  // state.catches/gadgetsUsed/combosUsed/detections/distractions belong to
+  // the current pier only and reset on every loadPier; campaign totals
+  // accumulate across all six piers and reset only on a fresh harbor run.
+  distractions: 0,
+  campaign: { catches: 0, gadgets: 0, combos: 0, distractions: 0, time: 0, score: 0, piers: 0 },
+  gustComboArmed: false,
+  hiddenNow: false,
+  foghornAlarmCooldown: 0,
 };
 
 const keys = new Set();
@@ -138,7 +147,9 @@ function showCombo(text) {
   state.combosUsed++;
 }
 
-function spawnRing(x, z, maxRadius, color = 0xffd97a, seconds = 0.85) {
+// Noise rings are pale blue (reference: blue sound circles), bell gold,
+// alarm red, escape green — sound never reads as vision, at a glance.
+function spawnRing(x, z, maxRadius, color = 0x7fd8ff, seconds = 0.85) {
   const mesh = makeNoiseRing(THREE, color);
   mesh.position.x = x; mesh.position.z = z;
   scene.add(mesh);
@@ -184,6 +195,11 @@ function loadPier(index) {
       x, z, angle: Math.atan2(nz - z, nx - x), waypoints, wpIndex: 1, dir: 1,
       pauseT: i * 0.35, investigate: null, lookT: 0, mesh, cone,
       seeing: false, stepTimer: Math.random() * 0.4, phase: i * 1.7,
+      // V3.2 patrol variance: each warden walks at his own pace and stops
+      // mid-route to scan at his own rhythm, so patrols cannot be timed
+      // to the second. Speeds stay within ±12% — variance, not unfairness.
+      speedFactor: 0.9 + ((i * 37) % 23) / 100,
+      scanTimer: 5 + ((i * 29) % 60) / 10, scanT: 0,
     };
   });
 
@@ -207,6 +223,11 @@ function loadPier(index) {
   state.glow = 1; state.celebrating = false; state.celebrateT = 0;
   state.detections = 0; state.lastDetectionAt = -99;
   state.combosUsed = 0; state.oilComboArmed = false;
+  // V3.2 persistence fix: catches used to survive loadPier, so a catch on
+  // pier 1 silently taxed every later pier's score. Pier ledger resets here.
+  state.catches = 0; state.distractions = 0;
+  state.gustComboArmed = false; state.hiddenNow = false;
+  state.foghornAlarmCooldown = 0;
   state.lastSeen = null; state.helpCooldown = 0; state.searchCooldown = 0;
   state.mainThreat = null;
   if (!state.threatMarker) {
@@ -215,6 +236,9 @@ function loadPier(index) {
   }
   state.threatMarker.visible = false;
   $('combo-chip').classList.remove('show');
+  // Snap the camera to the spawn framing: on portrait phones the west steps
+  // must be in frame immediately, not after a slow pan from centre.
+  camera.position.set(startX * cameraFollow, cameraBaseY, cameraBaseZ);
   document.body.classList.remove('debrief-open');
   releaseAllTouchKeys();
   $('debrief').hidden = true;
@@ -233,6 +257,18 @@ function updateHud(force = false) {
     : det > 18 ? `DETECTION ${det}% …`
     : `DETECTION ${det}%`;
   if (force || $('detection-label').textContent !== label) $('detection-label').textContent = label;
+  // One-word status first (SEEN / TRACKED / HIDDEN / CLEAR), numbers second:
+  // danger must read without thinking, on desktop and on a phone alike.
+  const chip = $('status-chip');
+  const status = state.seeingNow ? ['SEEN — break sightline!', 'seen']
+    : state.detection > 18 ? ['TRACKED — searching for you', 'tracked']
+    : state.hiddenNow ? ['HIDDEN — sightline broken', 'hidden']
+    : ['CLEAR — no eyes on you', 'clear'];
+  if (force || chip.textContent !== status[0]) {
+    chip.textContent = status[0];
+    chip.className = status[1];
+  }
+  $('detection-card').classList.toggle('alarm', state.seeingNow);
   const glowPct = Math.round(state.glow * 100);
   $('glow-fill').style.width = `${glowPct}%`;
   const glowLabel = `LANTERN ${glowPct}%`;
@@ -272,6 +308,7 @@ function useBellLure() {
   for (const w of state.wardens) {
     if (Math.hypot(w.x - x, w.z - z) < 8) { w.investigate = { x, z, look: 2.6 }; lured++; }
   }
+  state.distractions += lured; // successful distractions, scored in debrief
   showBanner(lured ? `Bell lure — ${lured} warden${lured > 1 ? 's' : ''} drawn away!` : 'Bell lure rings into the fog…');
   maybeBellSmokeCombo();
   updateHud();
@@ -596,11 +633,25 @@ function updatePlayer(dt) {
       spawnRing(p.x, p.z, 2.2, 0x2ee66b, 0.7);
     }
   }
+  // COMBO Fog Gust + Movement: ride the gust past a watcher and suspicion
+  // drains while you move — the gust is a tool, not just weather.
+  if (state.gustComboArmed && state.gustActive && p.moving) {
+    const nearDanger = state.detection > 3
+      || state.wardens.some((w) => Math.hypot(w.x - p.x, w.z - p.z) < 7.5);
+    if (nearDanger) {
+      state.gustComboArmed = false;
+      state.detection = Math.max(0, state.detection - 10);
+      showCombo('COMBO Fog Gust + Move — ghost wind (cones −36%, detection −10)');
+      spawnRing(p.x, p.z, 2.6, 0x7fd8ff, 0.8);
+    }
+  }
   // Player ring + label pulse: the eye must land on YOU first.
   const pulse = 1 + Math.sin(performance.now() * 0.006) * 0.10;
   if (p.mesh.userData.playerRing) p.mesh.userData.playerRing.scale.set(pulse, pulse, 1);
   const lanternMesh = p.mesh.userData.lantern;
-  lanternMesh.position.y = 0.72 + Math.sin(state.walkCycle * 0.5) * (p.moving ? 0.05 : 0.015);
+  // Crouch tucks the lantern low and close — the dimming made physical.
+  lanternMesh.position.y = (p.crouch ? 0.52 : 0.72)
+    + Math.sin(state.walkCycle * 0.5) * (p.moving ? 0.05 : 0.015);
   lanternMesh.rotation.z = Math.sin(state.walkCycle * 0.5) * (p.moving ? 0.16 : 0.05);
 
   if (p.moving) {
@@ -665,17 +716,24 @@ function updateWardens(dt, time) {
       } else if (moveWardenToward(w, inv.x, inv.z, TUNING.investigateSpeed, dt)) {
         w.lookT = inv.look;
       } else moving = true;
-    } else if (w.pauseT > 0) {
-      w.pauseT -= dt;
+    } else if (w.pauseT > 0 || w.scanT > 0) {
+      // Look-around pause (route end) or mid-route scan stop: head sweeps
+      // the deck, cone sweeps with it — readable, but never metronomic.
+      if (w.pauseT > 0) w.pauseT -= dt; else w.scanT -= dt;
       w.angle += Math.sin(time * 1.5 + w.phase) * dt * 1.15;
     } else {
+      w.scanTimer -= dt;
+      if (w.scanTimer <= 0 && !w.seeing) {
+        w.scanT = 0.9 + Math.random() * 0.7;
+        w.scanTimer = 6 + Math.random() * 5;
+      }
       const [tx, tz] = w.waypoints[w.wpIndex];
-      if (moveWardenToward(w, tx, tz, TUNING.wardenSpeed, dt)) {
+      if (moveWardenToward(w, tx, tz, TUNING.wardenSpeed * w.speedFactor, dt)) {
         let next = w.wpIndex + w.dir;
         if (next >= w.waypoints.length || next < 0) {
           w.dir *= -1;
           next = w.wpIndex + w.dir;
-          w.pauseT = 1.5;
+          w.pauseT = 1.1 + Math.random() * 1.5;
         }
         w.wpIndex = Math.max(0, Math.min(w.waypoints.length - 1, next));
       } else moving = true;
@@ -816,11 +874,11 @@ function updateDetection(dt) {
     const o = entry.obj;
     const isMain = entry === main;
     if (o.seeing) {
-      setConeTint(THREE, o.cone, 0xff3b30, isMain ? 1 : 0.42);
+      setConeTint(THREE, o.cone, 0xff3b30, isMain ? 1 : 0.30);
     } else if (!entry.foghorn && o.investigate) {
-      setConeTint(THREE, o.cone, 0xff7a00, isMain ? 0.85 : rank === 1 ? 0.38 : 0.18);
+      setConeTint(THREE, o.cone, 0xff7a00, isMain ? 0.85 : rank === 1 ? 0.30 : 0.13);
     } else {
-      setConeTint(THREE, o.cone, 0xffc95e, isMain ? 0.55 : entry.dist < 6.5 ? 0.22 : 0.10);
+      setConeTint(THREE, o.cone, 0xffc95e, isMain ? 0.55 : entry.dist < 6.5 ? 0.17 : 0.07);
     }
   });
   if (state.threatMarker) {
@@ -829,6 +887,28 @@ function updateDetection(dt) {
   }
   const wasSeeing = state.seeingNow;
   state.seeingNow = strongest > 0;
+  // HIDDEN status (reference: explicit HIDDEN/TRACKED panel): no watcher
+  // sees you AND cover, smoke or silent straw breaks the nearest sightline.
+  const nearestWarden = state.wardens.reduce((best, w) =>
+    Math.hypot(w.x - p.x, w.z - p.z) < Math.hypot(best.x - p.x, best.z - p.z) ? w : best,
+    state.wardens[0]);
+  state.hiddenNow = !state.seeingNow && Boolean(nearestWarden) && (
+    p.surface === 'straw'
+    || state.smokeClouds.some((c) => Math.hypot(p.x - c.x, p.z - c.z) < c.radius)
+    || (Math.hypot(nearestWarden.x - p.x, nearestWarden.z - p.z) < 8
+      && lineOfSightBlocked(nearestWarden.x, nearestWarden.z, p.x, p.z, state.cover, smoke)));
+  // Foghorn alarm: a sweeping camera with a clear view summons the nearest
+  // warden to your position — alarm events are answered, not just watched.
+  state.foghornAlarmCooldown = Math.max(0, state.foghornAlarmCooldown - dt);
+  const hornSeeing = state.foghorns.find((f) => f.seeing && f.strength > 0.18);
+  if (hornSeeing && state.foghornAlarmCooldown <= 0 && state.detection > 22 && state.caughtT <= 0) {
+    const called = alertWardens(p.x, p.z, 1, 2.0);
+    if (called > 0) {
+      state.foghornAlarmCooldown = 8;
+      spawnRing(hornSeeing.x, hornSeeing.z, 4.5, 0xff3b30, 0.8);
+      showBanner('Foghorn alarm — a warden is coming to look!');
+    }
+  }
   state.suspicionCooldown = Math.max(0, state.suspicionCooldown - dt);
   state.helpCooldown = Math.max(0, state.helpCooldown - dt);
   state.searchCooldown = Math.max(0, state.searchCooldown - dt);
@@ -874,7 +954,9 @@ function updateDetection(dt) {
     }
     state.lastSeenAgo += dt;
     if (state.lastSeenAgo > 0.7) {
-      const decay = (p.crouch ? 24 : 16) + (state.muffleT > 0 && p.crouch ? 10 : 0);
+      let decay = (p.crouch ? 24 : 16) + (state.muffleT > 0 && p.crouch ? 10 : 0);
+      if (state.gustActive && p.moving) decay += 12; // ghost wind keeps draining
+      if (state.hiddenNow) decay += 8; // broken sightline cools suspicion faster
       state.detection = Math.max(0, state.detection - decay * dt);
     }
   }
@@ -882,7 +964,7 @@ function updateDetection(dt) {
 
   if (state.detection >= 100 && state.caughtT <= 0 && !state.debriefOpen) {
     state.caughtT = 1.25;
-    state.catches++;
+    state.catches++; state.campaign.catches++;
     sfx.spotted();
     $('caught-flash').hidden = false;
   }
@@ -905,6 +987,7 @@ function updateEvents(dt) {
   if (gustNow && !state.gustActive) {
     showBanner('FOG GUST — vision cones shrink, move now!');
     sfx.gust(); sfx.foghorn();
+    state.gustComboArmed = true; // COMBO Fog Gust + Movement, once per gust
   }
   state.gustActive = gustNow;
   const tideCycle = state.eventClock % 23;
@@ -1033,9 +1116,15 @@ function updateEffects(dt, time) {
     state.threatMarker.userData.ring.scale.set(tp, tp, 1);
   }
   animated.lampGlows.forEach((glow, i) => {
-    const s = 2.3 + Math.sin(time * 3.1 + i * 1.9) * 0.16;
+    // Each lamp breathes on its own rhythm; the gust makes them shiver.
+    const shiver = state.gustActive ? Math.sin(time * 13 + i * 4.1) * 0.10 : 0;
+    const s = 2.3 + Math.sin(time * 3.1 + i * 1.9) * 0.16 + shiver;
     glow.scale.set(s, s, 1);
+    if (glow.material) glow.material.opacity = 0.82 + Math.sin(time * 4.3 + i * 2.6) * 0.13 + shiver;
   });
+  if (state.threatMarker && state.threatMarker.visible) {
+    state.threatMarker.userData.label.position.y = 3.35 + Math.abs(Math.sin(time * 4.2)) * 0.22;
+  }
   animated.flags.forEach((flag, i) => {
     flag.rotation.y = Math.sin(time * (state.gustActive ? 7 : 3) + i * 2.2) * 0.35;
   });
@@ -1177,11 +1266,19 @@ function showDebrief() {
     seconds: state.pierTime, catches: state.catches,
     peakDetection: state.peakDetection, gadgetsUsed: state.gadgetsUsed,
     detections: state.detections, combosUsed: state.combosUsed,
+    distractions: state.distractions,
   };
+  if (!state.staged) {
+    const c = state.campaign;
+    c.gadgets += state.gadgetsUsed; c.combos += state.combosUsed;
+    c.distractions += state.distractions; c.time += state.pierTime;
+    c.piers++;
+  }
   const grade = gradePier(stats);
   const breakdown = scoreBreakdown(stats);
   state.lastScore = breakdown.total;
   state.lastBreakdown = breakdown;
+  if (!state.staged) state.campaign.score += breakdown.total;
   try {
     const key = `fogbell-best-pier-${state.pierIndex + 1}`;
     const previous = Number(window.localStorage.getItem(key) || 0);
@@ -1202,11 +1299,19 @@ function showDebrief() {
     .filter((l) => l.points !== 0)
     .map((l) => `${l.points > 0 ? '+' : '−'}${Math.abs(l.points)} ${l.label.toLowerCase()}`)
     .join(' &middot; ');
+  const c = state.campaign;
+  const cMins = Math.floor(c.time / 60);
+  const cSecs = Math.floor(c.time % 60);
   $('debrief-stats').innerHTML =
     `<b>Score ${state.lastScore}/1000</b> (best ${state.bestScore}) &middot; Pier ${state.pierIndex + 1}/6<br>` +
-    `Time ${mins}:${String(secs).padStart(2, '0')} &middot; detections ${state.detections} &middot; ` +
-    `caught ${state.catches}&times; &middot; gadgets ${state.gadgetsUsed} &middot; combos ${state.combosUsed}<br>` +
-    `<span class="score-why">Why grade ${grade}: ${why}</span>` +
+    `Time ${mins}:${String(secs).padStart(2, '0')} &middot; peak detection ${Math.round(state.peakDetection)}% &middot; ` +
+    `caught ${state.catches}&times;<br>` +
+    `Gadgets ${state.gadgetsUsed} &middot; combos ${state.combosUsed} &middot; ` +
+    `distractions ${state.distractions} &middot; suspicion ${state.detections}&times;<br>` +
+    `<span class="score-why">Why grade ${grade}: ${why}</span><br>` +
+    `<span class="campaign-line">Harbor run: ${c.piers}/6 piers &middot; score ${c.score} &middot; ` +
+    `time ${cMins}:${String(cSecs).padStart(2, '0')} &middot; caught ${c.catches}&times; &middot; ` +
+    `combos ${c.combos} &middot; distractions ${c.distractions}</span>` +
     (last ? `<br>Grades: ${state.grades.join(' · ')} — the lantern sails at dawn.` : '');
   $('debrief-next').innerHTML = last
     ? 'Press <kbd>Enter</kbd> to smuggle the harbor again'
@@ -1220,6 +1325,7 @@ function showDebrief() {
 function advanceAfterDebrief() {
   if (state.pierIndex >= PIERS.length - 1) {
     state.grades = []; state.catches = 0;
+    state.campaign = { catches: 0, gadgets: 0, combos: 0, distractions: 0, time: 0, score: 0, piers: 0 };
     loadPier(0);
     showBanner('Lantern Steps — the fog closes in again');
   } else {
@@ -1252,7 +1358,7 @@ function resize() {
   camera.fov = aspect < 0.8 ? 48 : 40;
   // Narrow screens also pan gently with the smuggler, so the player and the
   // nearest wardens never slide off the edge of a portrait frame.
-  cameraFollow = aspect < 0.9 ? 0.34 : 0.045;
+  cameraFollow = aspect < 0.9 ? 0.52 : 0.045;
   camera.updateProjectionMatrix();
 }
 window.addEventListener('resize', resize);
@@ -1396,7 +1502,7 @@ function stage(name) {
     updateHud(true);
   } else if (name === 'debrief') {
     loadPier(2); state.staged = true;
-    placePlayer(9.2, -1.6, 0.2);
+    placePlayer(8.2, -0.6, 0.2);
     placeWarden(0, -4.6, -3.4, 0.5);
     placeWarden(1, 1.8, 3.9, -2.4);
     placeWarden(2, 2.8, 0.6, 2.9);
@@ -1404,7 +1510,8 @@ function stage(name) {
     state.route = [[-9.7, 3.4], [-7.6, 0.6], [-5.2, -1.2], [-2.8, 1.0], [-0.4, 0.2],
       [1.6, 2.6], [3.8, 1.2], [5.6, -0.8], [7.6, -1.8], [10.15, -2.2]];
     state.pierTime = 52; state.peakDetection = 41; state.catches = 0; state.gadgetsUsed = 2;
-    state.detections = 1; state.combosUsed = 1;
+    state.detections = 1; state.combosUsed = 1; state.distractions = 3;
+    state.campaign = { catches: 1, gadgets: 5, combos: 3, distractions: 7, time: 168, score: 2140, piers: 3 };
     showDebrief();
     state.staged = true;
     state.replayT = 1;
@@ -1445,6 +1552,14 @@ window.__fogbell = {
     bestScore: state.bestScore,
     detections: state.detections,
     combosUsed: state.combosUsed,
+    distractions: state.distractions,
+    campaign: { ...state.campaign },
+    hiddenNow: state.hiddenNow,
+    gustComboArmed: state.gustComboArmed,
+    playerMoving: state.player.moving,
+    status: document.getElementById('status-chip')?.textContent || '',
+    peakDetection: state.peakDetection,
+    pierTime: state.pierTime,
     mainThreat: state.mainThreat ? { x: state.mainThreat.x, z: state.mainThreat.z } : null,
     lastSeen: state.lastSeen,
     catches: state.catches,

@@ -308,7 +308,7 @@ function makeFigure(THREE, coat, trim, hatColor, skin) {
 
 export function makeSmuggler(THREE) {
   const root = makeFigure(THREE, 0x0fb573, 0xffffff, 0x0a7a4c, 0xf2c49b);
-  root.scale.setScalar(1.14);
+  root.scale.setScalar(1.27); // V3.2: figures must hold the frame vs the harbor
   // A bright double ring on the deck marks the player at a glance, even
   // inside overlapping cones and lantern spill. The main loop pulses it.
   const playerRing = new THREE.Mesh(new THREE.RingGeometry(0.58, 0.72, 40),
@@ -393,7 +393,7 @@ export function makeSmuggler(THREE) {
 
 export function makeWarden(THREE) {
   const root = makeFigure(THREE, 0xc22e2e, 0xd9a84e, 0x7d1a1a, 0xf2c49b);
-  root.scale.setScalar(1.07);
+  root.scale.setScalar(1.19); // V3.2: wardens read as people, not props
   // Chunky harbour-warden beard and moustache: the reference pirates' mass,
   // kept in the warden's own red-and-brass identity.
   const beardMat = mat(THREE, 0x4a3421, 0.98);
@@ -1331,8 +1331,18 @@ export function buildPier(THREE, level, pierIndex) {
     }
   }
 
-  // Straw mats: silent lanes with visible slats.
+  // Straw mats: silent safe lanes. A pale frame + corner ticks mark them
+  // as the quiet route at thumbnail size, distinct from noisy shallows.
   for (const [sx, sz, w, d] of level.straw) {
+    const frameMat = new THREE.MeshBasicMaterial({ color: 0xfff3c4, transparent: true, opacity: 0.85, depthWrite: false });
+    for (const [fx, fz, fw, fd] of [
+      [sx, sz - d / 2, w + 0.16, 0.09], [sx, sz + d / 2, w + 0.16, 0.09],
+      [sx - w / 2, sz, 0.09, d + 0.16], [sx + w / 2, sz, 0.09, d + 0.16]]) {
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(fw, 0.03, fd), frameMat);
+      bar.position.set(fx, 0.13, fz);
+      bar.renderOrder = 3;
+      group.add(bar);
+    }
     add(group, box(THREE, w, 0.09, d, mat(THREE, 0xd9b84e, 0.98)), sx, 0.045, sz, false, true);
     const slats = Math.max(4, Math.floor(w / 0.34));
     for (let i = 0; i < slats; i++) {

@@ -60,6 +60,15 @@ body { font-family: "Trebuchet MS", "Segoe UI", Verdana, sans-serif; color: #f4e
   background: rgba(9, 38, 54, 0.88); border: 1.5px solid #7fc4e8; border-radius: 14px;
   padding: 7px 13px 8px;
 }
+#status-chip {
+  font-size: 16px; font-weight: 900; letter-spacing: 0.4px; text-align: center;
+  border-radius: 999px; padding: 4px 10px; margin-bottom: 6px; white-space: nowrap;
+  background: rgba(46, 230, 107, 0.18); color: #8ef0b3; border: 1.5px solid #2ee66b;
+}
+#status-chip.seen { background: rgba(255, 59, 48, 0.30); color: #ffd9d4; border-color: #ff3b30; }
+#status-chip.tracked { background: rgba(255, 122, 0, 0.26); color: #ffe3c2; border-color: #ff7a00; }
+#status-chip.hidden { background: rgba(127, 216, 255, 0.20); color: #c9f0ff; border-color: #7fd8ff; }
+#detection-card.alarm { border-color: #ff3b30; box-shadow: 0 0 0 2px rgba(255, 59, 48, 0.55), 0 4px 14px rgba(0, 0, 0, 0.4); }
 .meter-row { display: flex; align-items: center; gap: 10px; }
 .meter-row + .meter-row { margin-top: 5px; }
 #detection-label, #glow-label {
@@ -107,14 +116,15 @@ kbd {
   padding: 20px 28px 16px; text-align: center; box-shadow: 0 14px 40px rgba(0, 0, 0, 0.55);
 }
 #debrief-grade {
-  position: absolute; top: -24px; right: 24px; width: 72px; height: 72px; border-radius: 50%;
+  position: absolute; top: -30px; right: 22px; width: 88px; height: 88px; border-radius: 50%;
   background: radial-gradient(circle at 38% 32%, #fff3c4, #d9a84e 68%, #9a6b24);
-  color: #17303f; font-size: 44px; font-weight: 900; line-height: 72px;
+  color: #17303f; font-size: 54px; font-weight: 900; line-height: 88px;
   border: 3px solid #ffe9a8; box-shadow: 0 6px 16px rgba(0, 0, 0, 0.5);
 }
 #debrief-panel h2 { font-size: 28px; color: #ffe9a8; letter-spacing: 0.6px; text-align: left; }
 #debrief-stats { font-size: 15.5px; color: #cfe8f5; margin: 6px 0 12px; text-align: left; line-height: 1.55; }
 .score-why { color: #ffd97a; font-size: 13.5px; }
+.campaign-line { color: #8ef0b3; font-size: 13.5px; font-weight: 700; }
 #debrief-stats b { color: #ffd97a; }
 #replay-map { background: #7a5230; border: 2px solid #7fc4e8; border-radius: 12px; width: 460px; max-width: 100%; }
 .replay-caption { font-size: 13px; color: #ffd97a; margin-top: 6px; font-weight: 700; }
@@ -150,8 +160,9 @@ kbd {
   }
   #gadget-bar { display: none; }
   #combo-chip { bottom: 210px; font-size: 15px; max-width: calc(100vw - 20px); white-space: normal; text-align: center; }
-  #detection-card { left: 8px; bottom: 218px; width: 272px; padding: 6px 11px 7px; }
-  #detection-label, #glow-label { flex-basis: 148px; font-size: 13.5px; }
+  #detection-card { left: 8px; bottom: 218px; width: 288px; padding: 6px 11px 7px; }
+  #status-chip { font-size: 14.5px; padding: 4px 8px; }
+  #detection-label, #glow-label { flex-basis: 148px; font-size: 14px; }
   #caught-flash { font-size: 46px; }
 
   #touch-deck {

@@ -105,13 +105,14 @@ export function moveWithCollision(pos, dx, dz, radius, cover, deck) {
 // shows every bonus and penalty, so the final grade explains itself.
 // Base 800 + unseen bonus + time bonus + combo bonus, minus peak detection,
 // suspicion episodes, catches and gadget spend.
-export function scoreBreakdown({ seconds, catches, peakDetection, gadgetsUsed, detections = 0, combosUsed = 0 }) {
+export function scoreBreakdown({ seconds, catches, peakDetection, gadgetsUsed, detections = 0, combosUsed = 0, distractions = 0 }) {
   const unseen = catches === 0 && peakDetection < 30;
   const lines = [
     { label: 'Base crossing', points: 800 },
-    { label: unseen ? 'Unseen bonus' : 'Unseen bonus (missed)', points: unseen ? 120 : 0 },
+    { label: unseen ? 'Stealth bonus (unseen)' : 'Stealth bonus (missed)', points: unseen ? 120 : 0 },
     { label: 'Time bonus', points: Math.max(0, Math.round(80 - Math.max(0, seconds - 45) * 3)) },
     { label: 'Combo bonus', points: Math.min(80, combosUsed * 40) },
+    { label: `Distractions x${distractions}`, points: Math.min(60, distractions * 15) },
     { label: `Peak detection ${Math.round(peakDetection)}%`, points: -Math.round(peakDetection * 1.6) },
     { label: `Suspicion episodes x${detections}`, points: -detections * 30 },
     { label: `Caught x${catches}`, points: -catches * 220 },
